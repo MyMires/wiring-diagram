@@ -1,0 +1,31 @@
+{
+  "version": 2,
+  "title": "中盛电压采集 · 反馈滤波",
+  "colors": {"external": "#9A4A16"},
+  "source": "A1-、A2- 接 DUT-TP21A。",
+  "sheets": [
+    {"id": "P01", "title": "第 1、2 通道反馈滤波接线"}
+  ],
+  "instances": [
+    {"id": "meter", "template": "中盛8通道电压采集模块@1", "reference": "M1", "sheet": "P01", "parameters": {"channels": 2}},
+    {"id": "r1", "template": "电阻@1", "reference": "R1", "sheet": "P01", "note": "10 kΩ"},
+    {"id": "r2", "template": "电阻@1", "reference": "R2", "sheet": "P01", "note": "10 kΩ"},
+    {"id": "c1", "template": "电容@1", "reference": "C1", "sheet": "P01", "note": "100 nF"}
+  ],
+  "nets": [
+    {"name": "DUT-J1-25", "members": ["r1.1"], "external": true},
+    {"name": "DUT-J1-26", "members": ["r2.1"], "external": true},
+    {"name": "M1-A1+", "members": ["meter.A1+", "r1.2", "c1.1"]},
+    {"name": "M1-A2+", "members": ["meter.A2+", "r2.2", "c1.2"]},
+    {"name": "DUT-TP21A", "members": ["meter.A1-", "meter.A2-"], "external": true}
+  ],
+  "lead_groups": [
+    {
+      "leads": [
+        {"from": "meter.A1+", "series": ["r1"]},
+        {"from": "meter.A2+", "series": ["r2"]}
+      ],
+      "bridge": "c1"
+    }
+  ]
+}

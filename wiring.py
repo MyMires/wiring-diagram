@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import argparse
 from copy import deepcopy
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import cache
 import json
 from pathlib import Path
@@ -87,6 +87,8 @@ class Template:
     size: tuple[float, float]
     anchors: dict[str, tuple[float, float, str]]
     view: str
+    adjustable_pins: bool = False
+    rotation: int = 0
 
     def component_anchors(self):
         if self.view != "symbol" or len(self.anchors) != 2:
@@ -98,8 +100,41 @@ class Template:
             return left, right
 
 
-def channel_symbol(layout, counts):
-    w, pitch, first_y = layout["width"], layout["pitch"], layout["first_y"]
+def transform_symbol(asset, size, transform):
+    root = ET.fromstring(asset)
+    w, h = size
+    root.set("viewBox", f"0 0 {w} {h}")
+    root.set("width", str(w))
+    root.set("height", str(h))
+    contents = list(root)
+    root[:] = []
+    ET.SubElement(root, f"{{{SVG_NAMESPACE}}}g", {"transform": transform}).extend(contents)
+    return ET.tostring(root, encoding="utf-8")
+
+
+def rotate_template(template, rotation):
+    if rotation == 0:
+        return template
+    w, h = template.size
+    a, b, c, d, e, f = {
+        90: (0, 1, -1, 0, h, 0),
+        180: (-1, 0, 0, -1, w, h),
+        270: (0, -1, 1, 0, 0, w),
+    }[rotation]
+    sides = ("top", "right", "bottom", "left")
+    anchors = {pin: (a * x + c * y + e, b * x + d * y + f, sides[(sides.index(side) + rotation // 90) % 4])
+               for pin, (x, y, side) in template.anchors.items()}
+    size = (h, w) if rotation % 180 else (w, h)
+    asset = template.asset
+    if template.view == "symbol":
+        asset = transform_symbol(asset, size, f"matrix({a} {b} {c} {d} {e} {f})")
+    return replace(template, asset=asset, size=size, anchors=anchors, rotation=rotation)
+
+
+def channel_symbol(layout, counts, sizing=None, clearances=()):
+    sizing = sizing or {}
+    w = max(layout["width"], sizing.get("width", 0))
+    pitch, first_y = layout["pitch"], layout["first_y"]
     gap = 7
     pins, dividers = [], []
     for side, sections in layout["sections"].items():
@@ -131,7 +166,38 @@ def channel_symbol(layout, counts):
                 pins.append((side, pin, y))
                 y += pitch
 
-    h = max(y for _, _, y in pins) + 6
+    if sizing.get("pin_spacing") or clearances:
+        manual = sizing.get("pin_spacing", {})
+        gaps = {after: (before, gap) for before, after, gap in clearances}
+        coords = {}
+        movements = {}
+        adjusted = []
+        for side, pin, y in pins:
+            rows = movements.setdefault(side, [])
+            position = y
+            if rows:
+                old, new = rows[-1]
+                position = max(y + new - old, new + manual.get(pin, 0))
+            else:
+                require(pin not in manual, f"{pin} 前没有同侧管脚可调整间距")
+            if pin in gaps:
+                before, gap = gaps[pin]
+                require(before in coords, f"重排端子 {before}、{pin} 的顺序不一致")
+                position = max(position, coords[before] + gap)
+            coords[pin] = position
+            rows.append((y, position))
+            adjusted.append((side, pin, position))
+        require(manual.keys() <= coords.keys(), "layout.pin_spacing 引用了不存在的管脚")
+        pins = adjusted
+
+        def divider_y(side, y):
+            for (a, first), (b, last) in zip(movements[side], movements[side][1:]):
+                if a <= y <= b:
+                    return first + (last - first) * (y - a) / (b - a)
+            return y
+
+        dividers = [(side, divider_y(side, y), section) for side, y, section in dividers]
+    h = max(max(y for _, _, y in pins) + 6, sizing.get("height", 0))
     root = ET.Element("svg", xmlns=SVG_NAMESPACE, viewBox=f"0 0 {w:g} {h:g}")
     ET.SubElement(root, "rect", x="17", y="1", width=f"{w-34:g}", height=f"{h-2:g}",
                   rx="5", fill="#f2f7fa", stroke="#6a879b")
@@ -260,7 +326,8 @@ def style_symbol(root, ports, pin_artwork, identity, internal_color):
     return ET.tostring(root, encoding="utf-8")
 
 
-def load_template(identity, view=None, parameters=None, *, internal_color=DEFAULT_WIRING_COLOR):
+def load_template(identity, view=None, parameters=None, *, internal_color=DEFAULT_WIRING_COLOR,
+                  sizing=None, clearances=()):
     model, sep, version = identity.partition("@")
     require(TEMPLATE_TOKEN.fullmatch(model) and (not sep or version.isdecimal()),
             f"模板引用应为 型号 或 型号@版本 {identity!r}")
@@ -287,12 +354,23 @@ def load_template(identity, view=None, parameters=None, *, internal_color=DEFAUL
         require(type(value) is int and spec["min"] <= value <= spec["max"],
                 f"{identity} 的 {key} 应为 {spec['min']}–{spec['max']} 的整数")
     variant = any(value != specs[key]["default"] for key, value in counts.items())
+    require(sizing is None or (isinstance(sizing, dict)
+            and sizing.keys() <= {"width", "height", "pin_spacing"}), "layout 应为尺寸和管脚间距对象")
+    sizing = sizing or {}
+    spacing = sizing.get("pin_spacing", {})
+    require(isinstance(spacing, dict), "layout.pin_spacing 应为管脚间距对象")
+    for value in [sizing[key] for key in ("width", "height") if key in sizing] + list(spacing.values()):
+        require(type(value) in (int, float) and 0 < value <= 10000, "layout 尺寸和间距应为 0 到 10000 的正数")
     symbol = folder / "symbol.svg"
     photo = folder / "photo.json"
     public["views"] = [name for name, path in (("symbol", symbol), ("photo", photo)) if path.is_file()]
     require(public["views"], f"配件缺少图面模板 {identity}")
     view = public["views"][0] if view is None else view
     require(view in public["views"], f"配件 {identity} 不支持图面 {view!r}")
+    layout_path = folder / "channel-layout.json"
+    layout = read_json(layout_path) if specs and layout_path.is_file() else {}
+    adjustable = view == "symbol" and isinstance(layout.get("sections"), dict)
+    require(not (sizing or clearances) or adjustable, f"{identity} 当前图面不支持调整符号尺寸或管脚间距")
     if view == "photo":
         require(not variant, f"{identity} 的实物图面不支持重排通道数")
         info = read_json(photo)
@@ -309,8 +387,11 @@ def load_template(identity, view=None, parameters=None, *, internal_color=DEFAUL
         require(anchors.keys() == ports.keys(), f"实物模板端子与锚点不一致 {identity}")
         return Template(public, asset, (width, height), anchors, view)
 
-    if variant:
-        layout = read_json(folder / "channel-layout.json")
+    generated = bool(sizing or clearances)
+    if generated:
+        root = ET.fromstring(channel_symbol(layout, counts, sizing, clearances))
+    elif variant:
+        layout = layout or read_json(layout_path)
         repeat_switches = layout.get("repeat_switches", False)
         if repeat_switches:
             asset, ports = repeat_switch_symbol(symbol, ports, counts["count"], counts["start"])
@@ -343,12 +424,15 @@ def load_template(identity, view=None, parameters=None, *, internal_color=DEFAUL
             anchors[port] = (pin_x, pin_y, side)
             pin_artwork.add(node)
             pin_artwork.update(leads_at[(pin_x, pin_y)])
-    if variant:
+    if variant or generated:
         require(anchors.keys() <= ports.keys(), f"图形使用了模板未定义的端子 {identity}")
         public["ports"] = [ports[pin] for pin in anchors]
     else:
         require(anchors.keys() == ports.keys(), f"模板端子与锚点不一致 {identity}")
-    return Template(public, style_symbol(root, ports, pin_artwork, identity, internal_color), (width, height), anchors, view)
+    if generated:
+        public["model"] = layout["model"].format(**counts)
+    return Template(public, style_symbol(root, ports, pin_artwork, identity, internal_color),
+                    (width, height), anchors, view, adjustable)
 
 
 def runs(value, mono):
@@ -367,7 +451,7 @@ def font_vertical_metrics(name):
     return font.ascender, font.descender
 
 
-def text(page, x, y, value, size, *, color=INK, mono=False, right=False, center_y=False):
+def text(page, x, y, value, size, *, color=INK, mono=False, right=False, center_y=False, morph=None):
     spans = list(runs(value, mono))
     if center_y and spans:
         metrics = [font_vertical_metrics(name) for _, name in spans]
@@ -377,13 +461,14 @@ def text(page, x, y, value, size, *, color=INK, mono=False, right=False, center_
     if right:
         x -= width(value, size, mono)
     for run, name in spans:
-        page.insert_text((x, y), run, fontname=name, fontsize=size, color=color)
+        page.insert_text((x, y), run, fontname=name, fontsize=size, color=color, morph=morph)
         x += pdf.get_text_length(run, fontname=name, fontsize=size)
 
 
 def project_data(path):
     data = read_json(path)
-    require(data["version"] == 1, "工程版本应为 1")
+    require(type(data["version"]) is int and data["version"] in (1, 2), "工程版本应为 1 或 2")
+    require(data["version"] == 2 or data.get("lead_groups", []) == [], "lead_groups 需要工程版本 2")
     colors = data.get("colors", {})
     require(isinstance(colors, dict) and colors.keys() <= {"internal", "external"},
             "工程 colors 应为包含 internal 或 external 的对象")
@@ -394,14 +479,30 @@ def project_data(path):
     instances = indexed(data["instances"], "id", "配件实例")
     require(sheets and instances, "工程至少需要一页和一个配件实例")
     indexed(instances.values(), "reference", "位号")
-    choices = {ident: (device["template"], device.get("view"), json.dumps(device.get("parameters", {}), sort_keys=True))
+    require(data["version"] == 2 or all(device.get("layout") is None for device in instances.values()),
+            "layout 需要工程版本 2")
+    text_rotation = data.get("text_rotation", "horizontal")
+    require(text_rotation in ("horizontal", "follow"), "text_rotation 应为 horizontal 或 follow")
+    require(data["version"] == 2 or "text_rotation" not in data, "text_rotation 需要工程版本 2")
+    choices = {ident: (device["template"], device.get("view"), json.dumps(device.get("parameters", {}), sort_keys=True),
+                       json.dumps(device.get("layout"), sort_keys=True))
                for ident, device in instances.items()}
-    loaded = {(model, view, params): load_template(model, view, json.loads(params), internal_color=data["colors"]["internal"])
-              for model, view, params in set(choices.values())}
+    loaded = {(model, view, params, sizing): load_template(
+        model, view, json.loads(params), internal_color=data["colors"]["internal"], sizing=json.loads(sizing))
+        for model, view, params, sizing in set(choices.values())}
     templates = {ident: loaded[choice] for ident, choice in choices.items()}
     for ident, device in instances.items():
         require(device["sheet"] in sheets, f"{device['reference']} 引用了不存在的图页")
         require(all(isinstance(device.get(field, ""), str) for field in FIELDS), f"{device['reference']} 的文本字段无效")
+        require(data["version"] == 2 or "text_rotation" not in device, "text_rotation 需要工程版本 2")
+        require(device.setdefault("text_rotation", text_rotation) in ("horizontal", "follow"),
+                f"{device['reference']} 的 text_rotation 应为 horizontal 或 follow")
+        for field in ("rotation", "reference_rotation", "name_rotation", "note_rotation"):
+            angle = device.get(field, 0)
+            require(type(angle) is int and angle in (0, 90, 180, 270),
+                    f"{device['reference']} 的 {field} 应为 0、90、180 或 270")
+            require(not angle or data["version"] == 2, f"{field} 需要工程版本 2")
+        require(not device.get("rotation") or device.get("inline_at") is None, "inline_at 元件的方向由引线决定")
         if "station" in device:
             station = device["station"]
             require("station" in templates[ident].public["fields"], f"{device['reference']} 的模板不支持站号")
@@ -420,8 +521,14 @@ def project_data(path):
     endpoint_names.update({old: endpoint_names[new] for old, new in legacy_endpoints.items()})
     nets = indexed(data["nets"], "name", "网络",
                    lambda name: bool(name) and name.isprintable() and name == name.strip())
+    net_label_rotation = data.get("net_label_rotation", "horizontal")
+    require(net_label_rotation in ("horizontal", "follow"), "net_label_rotation 应为 horizontal 或 follow")
+    require(data["version"] == 2 or "net_label_rotation" not in data, "net_label_rotation 需要工程版本 2")
     members = {}
     for name, net in nets.items():
+        require(data["version"] == 2 or "label_rotation" not in net, f"网络 {name} 的 label_rotation 需要工程版本 2")
+        require(net.setdefault("label_rotation", net_label_rotation) in ("horizontal", "follow"),
+                f"网络 {name} 的 label_rotation 应为 horizontal 或 follow")
         external = net.get("external", False)
         require(isinstance(external, bool), f"网络 {name} 的 external 应为布尔值")
         require(isinstance(net["members"], list) and len(net["members"]) >= (1 if external else 2),
@@ -452,7 +559,99 @@ def project_data(path):
         require(near is not None, f"{reference} 和 {target} 应通过只含这两个端子的网络连接")
         far = pins[1] if near == pins[0] else pins[0]
         inline.setdefault(host_id, {})[host_pin] = (ident, near, far)
-    return data, sheets, instances, templates, nets, members, endpoint_names, inline
+    groups, placed = load_lead_groups(data.get("lead_groups", []), instances, templates,
+                                      members, nets, legacy_endpoints, inline)
+    if data["colors"]["external"] != data["colors"]["internal"]:
+        for ident in placed:
+            device = instances[ident]
+            templates[ident] = load_template(
+                device["template"], device.get("view"), device.get("parameters"),
+                internal_color=data["colors"]["external"], sizing=device.get("layout"))
+    return data, sheets, instances, templates, nets, members, endpoint_names, inline, groups, placed
+
+
+def load_lead_groups(groups, instances, templates, members, nets, aliases, inline):
+    require(isinstance(groups, list), "lead_groups 应为数组")
+    by_host = {}
+    placed = set()
+    claimed_pins = set()
+    for index, group in enumerate(groups, 1):
+        context = f"引线组 {index}"
+        require(isinstance(group, dict), f"{context} 应为对象")
+        leads, bridge = group.get("leads"), group.get("bridge")
+        require(isinstance(leads, list) and 1 <= len(leads) <= 2, f"{context} 需要一到两根引线")
+        require(bridge is None or (isinstance(bridge, str) and len(leads) == 2),
+                f"{context} 的 bridge 需要两根引线及一个元件实例 ID")
+        require(all(isinstance(lead, dict) and isinstance(lead.get("from"), str)
+                    for lead in leads), f"{context} 的 from 应填写 实例ID.端子ID")
+        endpoints = [aliases.get(lead["from"], lead["from"]) for lead in leads]
+        host, _, _ = endpoints[0].partition(".")
+        require(host in instances and instances[host].get("inline_at") is None,
+                f"{context} 需要独立的模块实例")
+        sheet = instances[host]["sheet"]
+        runs = []
+        sides = set()
+        local_nets = set()
+
+        def part(ident):
+            require(isinstance(ident, str) and ident in instances and ident != host
+                    and instances[ident]["sheet"] == sheet and instances[ident].get("inline_at") is None,
+                    f"{context} 的元件 {ident!r} 应为同页未配置 inline_at 的实例")
+            require(ident not in placed, f"{context} 的元件 {ident} 已在引线组中")
+            require(not instances[ident].get("rotation"), f"{context} 的元件 {ident} 的方向由引线决定")
+            pins = templates[ident].component_anchors()
+            require(pins is not None, f"{context} 的元件 {ident} 需要左右同高的两端符号")
+            placed.add(ident)
+            return pins
+
+        for endpoint, lead in zip(endpoints, leads, strict=True):
+            ident, _, pin = endpoint.partition(".")
+            require(ident == host and pin in templates[host].anchors and endpoint in members,
+                    f"{context} 的管脚 {endpoint} 应属于同一模块并加入网络")
+            require(endpoint not in claimed_pins and pin not in inline.get(host, {}),
+                    f"{context} 的管脚 {endpoint} 已用于组合绘制")
+            claimed_pins.add(endpoint)
+            sides.add(templates[host].anchors[pin][2])
+            series = lead.get("series", [])
+            require(isinstance(series, list), f"{context} 的 series 应为元件实例 ID 数组")
+            parts = []
+            nodes = [members[endpoint]]
+            for ident in series:
+                pins = part(ident)
+                near = next((p for p in pins if members.get(f"{ident}.{p}") == nodes[-1]), None)
+                require(near is not None, f"{context} 中 {ident} 未接到网络 {nodes[-1]}")
+                far = pins[1] if near == pins[0] else pins[0]
+                name = members.get(f"{ident}.{far}")
+                require(name is not None, f"{context} 中 {ident}.{far} 未加入网络")
+                parts.append((ident, near, far))
+                nodes.append(name)
+            require(len(set(nodes)) == len(nodes) and local_nets.isdisjoint(nodes),
+                    f"{context} 的引线各段应使用不同网络")
+            local_nets.update(nodes)
+            runs.append((pin, parts, nodes))
+
+        require(len(sides) == 1, f"{context} 的管脚应在模块同一侧")
+        require(bridge is not None or any(parts for _, parts, _ in runs), f"{context} 缺少元件")
+        branch = None
+        if bridge is not None:
+            pins = part(bridge)
+            matches = [{members.get(f"{bridge}.{p}"): p for p in pins
+                        if members.get(f"{bridge}.{p}") in nodes} for _, _, nodes in runs]
+            require(all(len(match) == 1 for match in matches),
+                    f"{context} 中 {bridge} 两端应分别连接两根引线")
+            [(first_net, first_pin)], [(last_net, last_pin)] = [list(match.items()) for match in matches]
+            branch = ((bridge, first_pin, last_pin),
+                      (runs[0][2].index(first_net), runs[1][2].index(last_net)))
+        for lane, (_, _, nodes) in enumerate(runs):
+            for stage, name in enumerate(nodes[:-1]):
+                expected = 3 if branch and stage == branch[1][lane] else 2
+                net = nets[name]
+                require(len(net["members"]) == expected and not net.get("external"),
+                        f"{context} 的内部网络 {name} 含未绘制的连接")
+        by_host.setdefault(host, []).append((runs, branch))
+    require(placed.isdisjoint(by_host) and placed.isdisjoint(inline),
+            "引线组里的元件不能同时作为模块引出其他组合")
+    return by_host, placed
 
 
 def place_rows(preferred, low, high, spacing):
@@ -466,19 +665,68 @@ def place_rows(preferred, low, high, spacing):
 
 
 @dataclass
+class Caption:
+    text: str
+    parts: tuple = ()
+    font: float = COMPONENT_FONT
+
+    @classmethod
+    def fields(cls, fields, separator=" ", font=COMPONENT_FONT):
+        fields = tuple((value, angle) for value, angle in fields if value)
+        if any(angle for _, angle in fields):
+            parts = []
+            for value, angle in fields:
+                if angle and parts and parts[-1][1] == angle:
+                    parts[-1] = (parts[-1][0] + separator + value, angle)
+                else:
+                    parts.append((value, angle))
+            return cls("", tuple(parts), font)
+        return cls(separator.join(value for value, _ in fields), font=font)
+
+    def part_size(self, value, angle):
+        length = width(value, self.font) + 2
+        thickness = self.font * 14 / COMPONENT_FONT
+        return (thickness, length) if angle in (90, 270) else (length, thickness)
+
+    def width(self):
+        if not self.parts:
+            return width(self.text, self.font)
+        return sum(self.part_size(value, angle)[0] for value, angle in self.parts) + 5 * (len(self.parts) - 1)
+
+    def height(self):
+        return max((self.part_size(value, angle)[1] for value, angle in self.parts), default=10)
+
+    def height_beyond(self, available):
+        return max(0, self.height() - available) if self.parts else 0
+
+    def draw(self, page, x, y, color=MUTED):
+        cy = y + self.height() / 2
+        for value, angle in self.parts:
+            w, _ = self.part_size(value, angle)
+            cx = x + w / 2
+            morph = (pdf.Point(cx, cy), pdf.Matrix(-angle)) if angle else None
+            text(page, cx - width(value, self.font) / 2, cy, value, self.font,
+                 color=color, center_y=True, morph=morph)
+            x += w + 5
+
+
+@dataclass
 class InlinePart:
     template: Template
     near: tuple
     far: tuple
-    caption: str
+    caption: Caption
 
     def width(self):
-        return max(self.template.size[0] * COMPONENT_SCALE, width(self.caption, COMPONENT_FONT) + 6)
+        return max(self.template.size[0] * COMPONENT_SCALE, self.caption.width() + 6)
 
     def extents(self):
         above = self.near[1] * COMPONENT_SCALE
-        below = self.template.size[1] * COMPONENT_SCALE - above + COMPONENT_BASELINE + 3
+        below = self.template.size[1] * COMPONENT_SCALE - above + self.caption_depth()
         return above, below
+
+    def caption_depth(self):
+        return COMPONENT_BASELINE + 3 + self.caption.height_beyond(7)
 
 
 @dataclass
@@ -486,6 +734,131 @@ class Lead:
     anchor: tuple
     name: str
     component: InlinePart | None
+    pin: str
+
+
+@dataclass
+class GroupLane:
+    anchor: tuple
+    pin: str
+    name: str
+    label_vertical: bool
+    parts: list
+    centers: list
+    end: float
+    extents: tuple
+
+
+def group_part_size(part, vertical):
+    w, h = part.template.size
+    mid = (part.near[0] + part.far[0]) / 2
+    along = 2 * max(mid, w - mid) * COMPONENT_SCALE
+    cross = max(part.near[1], h - part.near[1]) * COMPONENT_SCALE
+    caption = part.caption.width()
+    if vertical:
+        height = part.caption.height() if part.caption.parts else COMPONENT_FONT
+        return max(along, height) + 12, (cross, cross + 5 + caption)
+    return max(along, caption) + 12, (cross, cross + part.caption_depth())
+
+
+@dataclass
+class GroupSide:
+    side: str
+    lanes: list
+    branches: list
+    gaps: list
+    depth: float
+
+    def positions(self, scale):
+        vertical = self.side in ("top", "bottom")
+        return [lane.anchor[0 if vertical else 1] * scale for lane in self.lanes]
+
+    def minimum_scale(self):
+        positions = self.positions(1)
+        required = 0
+        for (a, b), gap in zip(zip(positions, positions[1:]), self.gaps, strict=True):
+            require(b > a, "同侧管脚锚点重合，无法直出引线")
+            required = max(required, gap / (b - a))
+        return required
+
+    def overflow(self, scale, span):
+        positions = self.positions(scale)
+        lower = min(pos - lane.extents[0] for pos, lane in zip(positions, self.lanes, strict=True))
+        upper = max(pos + lane.extents[1] for pos, lane in zip(positions, self.lanes, strict=True))
+        return max(0, 4 - lower), max(0, upper + 4 - span * scale)
+
+
+def lead_direction(side):
+    return side in ("top", "bottom"), side in ("right", "bottom")
+
+
+def artwork_angle(near, far, vertical, forward):
+    reversed_pins = forward != (far[0] > near[0])
+    return 90 * vertical + 180 * reversed_pins
+
+
+def layout_group_side(side, leads, groups, font, spacing, make_part, following_labels):
+    vertical, forward = lead_direction(side)
+    selected = {pin for runs, _ in groups for pin, _, _ in runs}
+    lanes = [None] * len(leads)
+    positions = {lead.pin: i for i, lead in enumerate(leads)}
+
+    def set_lane(index, name, parts, start, branch=None):
+        sizes = [group_part_size(part, vertical) for part in parts]
+        centers = []
+        end = start
+        for stage in range(len(parts) + 1):
+            if branch and stage == branch[0]:
+                end = branch[1]
+            if stage < len(parts):
+                span = sizes[stage][0]
+                centers.append(end + span / 2)
+                end += span
+        label = width(name, font, True)
+        label_vertical = vertical and name in following_labels
+        half = label / 2 if vertical and not label_vertical else font / 2
+        extents = tuple(max([half] + [extents[i] for _, extents in sizes]) for i in range(2))
+        lanes[index] = GroupLane(leads[index].anchor, leads[index].pin, name, label_vertical,
+                                 parts, centers, end + 7, extents)
+        return end + 12 + (font if vertical and not label_vertical else label)
+
+    regular = [set_lane(i, lead.name, [lead.component] if lead.component else [], 20)
+               for i, lead in enumerate(leads) if lead.pin not in selected]
+    limit = max(regular, default=14)
+    base = limit + 6
+    depth = limit
+    branches = []
+    occupied = set()
+    for runs, bridge in groups:
+        indices = [positions[pin] for pin, _, _ in runs]
+        interval = set(range(min(indices), max(indices) + 1))
+        require(occupied.isdisjoint(interval), "同侧引线组的管脚范围不能交叠")
+        occupied.update(interval)
+        runs = [(pin, [make_part(part, (vertical, forward)) for part in parts], nodes[-1])
+                for pin, parts, nodes in runs]
+        end = None
+        if bridge:
+            link, stages = bridge
+            part = make_part(link, (not vertical, indices[1] > indices[0]))
+            prefix = max(sum(group_part_size(p, vertical)[0] for p in parts[:stage])
+                         for (_, parts, _), stage in zip(runs, stages, strict=True))
+            _, (before, after) = group_part_size(part, not vertical)
+            if side in ("left", "top"):
+                before, after = after, before
+            distance = base + prefix + before + 4
+            end = distance + after + 4
+            branches.append((part, indices, distance))
+        for lane, (index, (_, parts, name)) in enumerate(zip(indices, runs, strict=True)):
+            boundary = (stages[lane], end) if bridge else None
+            depth = max(depth, set_lane(index, name, parts, base, boundary))
+    gaps = [max(spacing, a.extents[1] + b.extents[0] + 4) for a, b in zip(lanes, lanes[1:])]
+    for part, indices, _ in branches:
+        first, last = sorted(indices)
+        minimum, _ = group_part_size(part, not vertical)
+        extra = max(0, minimum - sum(gaps[first:last])) / (last - first)
+        for i in range(first, last):
+            gaps[i] += extra
+    return GroupSide(side, lanes, branches, gaps, depth)
 
 
 def component_gap(first, second):
@@ -539,8 +912,8 @@ def vertical_rail(leads, side, spacing, padding):
 @dataclass
 class DeviceBlock:
     template: Template
-    heading: str
-    note: str
+    heading: Caption
+    note: Caption
     grouped: dict
     connected_ports: tuple[str, ...]
     insets: tuple[float, float, float, float]
@@ -549,57 +922,112 @@ class DeviceBlock:
     compact_caption: bool
     rails: dict
     component_columns: dict
+    group_sides: dict
+
+    def header_extra(self):
+        return self.heading.height_beyond(19) + self.note.height_beyond(7)
+
+    def scale(self, factor):
+        base = (max(.55, .75 * factor) if self.template.view == "photo"
+                else max(self.template.public["min_scale"], .95 * factor))
+        return max(base, max((group.minimum_scale() for group in self.group_sides.values()), default=0))
+
+    def margins(self, scale):
+        left, top, right, bottom = self.insets
+        above = below = 0
+        for side, group in self.group_sides.items():
+            if side in ("left", "right"):
+                a, b = group.overflow(scale, self.template.size[1])
+                above, below = max(above, a), max(below, b)
+                if side == "left":
+                    left = max(left, group.depth)
+                else:
+                    right = max(right, group.depth)
+            else:
+                a, b = group.overflow(scale, self.template.size[0])
+                left, right = max(left, a), max(right, b)
+                if side == "top":
+                    top += group.depth
+                else:
+                    bottom += group.depth
+        return left, top + above, right, bottom + below, above, below
 
     def horizontal_space(self, scale):
-        left, _, right, _ = self.insets
+        left, _, right, _, _, _ = self.margins(scale)
         half_symbol = self.template.size[0] * scale / 2
         if self.compact_caption:
-            half_caption = width(self.heading, COMPONENT_FONT) / 2 + 6
+            half_caption = self.note.width() / 2 + 6
         else:
-            half_caption = max(width(self.heading, 14), width(self.note, 9)) / 2 + 10
+            half_caption = max(self.heading.width(), self.note.width()) / 2 + 10
         return max(half_symbol + left, half_caption), max(half_symbol + right, half_caption)
 
     def size(self, scale):
-        _, top, _, bottom = self.insets
+        _, top, _, bottom, _, _ = self.margins(scale)
         h = self.template.size[1]
-        minimum = 18 if self.compact_caption else 60
+        base = 18 if self.compact_caption else 60 + self.header_extra()
+        minimum = base
         for side in ("left", "right"):
             leads = self.grouped[side]
-            if leads:
-                base = 18 if self.compact_caption else 60
+            if leads and side not in self.group_sides:
                 limits = lead_row_limits(leads, 0, self.net_spacing, self.net_font)
                 minimum = max(minimum, base - limits[0])
         return sum(self.horizontal_space(scale)), max(h * scale + top + bottom, minimum)
 
 
-def component_caption(device, template):
+def text_angles(device, angle):
+    base = angle % 180 if device.get("text_rotation") == "follow" else 0
+    return (device.get(field, base) for field in ("reference_rotation", "name_rotation", "note_rotation"))
+
+
+def component_caption(device, template, angle):
     name = device.get("name") or template.public["name"]
     note = device.get("note") or template.public["model"]
     station = f"站号 {device['station']}" if device.get("station") else ""
-    return " ".join(part for part in (device["reference"], name, note, station) if part)
+    reference_angle, name_angle, note_angle = text_angles(device, angle)
+    return Caption.fields(((device["reference"], reference_angle), (name, name_angle), (note, note_angle), (station, 0)))
 
 
-def device_block(device, template, tags, inline):
+def device_block(device, template, tags, inline, groups, make_part, following_labels):
     compact_caption = template.component_anchors() is not None
-    heading = f"{device['reference']}   {device.get('name') or template.public['name']}"
-    note = device.get("note") or template.public["model"]
+    reference_angle, name_angle, note_angle = text_angles(device, 0)
+    heading = Caption.fields((
+        (device["reference"], reference_angle),
+        (device.get("name") or template.public["name"], name_angle),
+    ), "   ", 14)
+    model = device.get("note") or template.public["model"]
+    station = f"站号 {device['station']}" if device.get("station") else ""
     if compact_caption:
-        heading, note = component_caption(device, template), ""
-    elif device.get("station"):
-        note += f" · 站号 {device['station']}"
+        note = component_caption(device, template, 0)
+    elif note_angle and model:
+        note = Caption.fields(((model, note_angle), (station, 0)), " · ")
+    else:
+        note = Caption(model + (f" · {station}" if station else ""))
     grouped = {side: [] for side in SIDES}
+    configured = {side: [] for side in SIDES}
+    for group in groups:
+        configured[template.anchors[group[0][0][0]][2]].append(group)
     for pin, tag in tags.items():
         anchor = template.anchors[pin]
-        component, far_net = inline.get(pin, (None, tag))
-        grouped[anchor[2]].append(Lead(anchor, far_net, component))
+        side = anchor[2]
+        link, far_net = inline.get(pin, (None, tag))
+        direction = lead_direction(side) if configured[side] else None
+        component = make_part(link, direction) if link else None
+        grouped[side].append(Lead(anchor, far_net, component, pin))
     for side, leads in grouped.items():
         leads.sort(key=lambda lead: lead.anchor[0 if side in ("top", "bottom") else 1])
     compact = bool(template.public.get("parameters")) or max(map(len, grouped.values())) >= 16
     net_font, net_spacing = (8, 9) if compact else (10, 15)
     padding = 12 if template.view == "photo" else 6
+    group_sides = {}
     reserve = {}
     component_columns = {}
     for side, leads in grouped.items():
+        on_side = configured[side]
+        if on_side:
+            group_sides[side] = layout_group_side(side, leads, on_side, net_font, net_spacing, make_part,
+                                                 following_labels)
+            reserve[side] = padding
+            continue
         ordinary = [width(lead.name, net_font, True) for lead in leads if not lead.component]
         attached = [lead for lead in leads if lead.component]
         reserve[side] = max(ordinary) + 32 if ordinary else padding
@@ -610,11 +1038,14 @@ def device_block(device, template, tags, inline):
             far_labels = max(width(lead.name, net_font, True) for lead in attached)
             component_columns[side] = (start, span)
             reserve[side] = max(reserve[side], 32 + start + span + far_labels)
-    rails = {side: vertical_rail(grouped[side], side, net_spacing, padding) for side in ("top", "bottom")}
-    insets = (reserve["left"], (0 if compact_caption else 38) + rails["top"][2],
-              max(reserve[side] for side in SIDES[1:]), rails["bottom"][2] + (10 if compact_caption else 0))
+    rails = {side: vertical_rail(grouped[side], side, net_spacing, padding)
+             if side not in group_sides else (0, 0, 0) for side in ("top", "bottom")}
+    header_extra = heading.height_beyond(19) + note.height_beyond(7)
+    insets = (reserve["left"], (0 if compact_caption else 38 + header_extra) + rails["top"][2],
+              max(reserve[side] for side in SIDES[1:]),
+              rails["bottom"][2] + (10 + note.height_beyond(7) if compact_caption else 0))
     return DeviceBlock(template, heading, note, grouped, tuple(tags), insets, net_font, net_spacing,
-                       compact_caption, rails, component_columns)
+                       compact_caption, rails, component_columns, group_sides)
 
 
 def pack_shelves(sizes, available_width, available_height):
@@ -632,12 +1063,37 @@ def pack_shelves(sizes, available_width, available_height):
     return positions
 
 
+def align_shelf_columns(positions, blocks, scales, page_width):
+    if positions[-1][1] == positions[0][1]:
+        return positions
+    columns, entries = [], []
+    previous_y = None
+    for (_, y), block, scale in zip(positions, blocks, scales, strict=True):
+        column = column + 1 if y == previous_y else 0
+        previous_y = y
+        left, right = block.horizontal_space(scale)
+        if column == len(columns):
+            columns.append((left, right))
+        else:
+            old_left, old_right = columns[column]
+            columns[column] = max(left, old_left), max(right, old_right)
+        entries.append((column, left, y))
+    centers = []
+    x = 0
+    for left, right in columns:
+        centers.append(x + left)
+        x += left + right + MODULE_GAP
+    if x - MODULE_GAP <= page_width:
+        return [(centers[column] - left, y) for column, left, y in entries]
+    return positions
+
+
 def layout_devices(blocks, page_width, page_height, sheet):
     for factor in (1, .9, .8, .7, 0):
-        scales = [max(.55, .75 * factor) if block.template.view == "photo"
-                  else max(block.template.public["min_scale"], .95 * factor) for block in blocks]
+        scales = [block.scale(factor) for block in blocks]
         sizes = [block.size(scale) for block, scale in zip(blocks, scales, strict=True)]
         if (positions := pack_shelves(sizes, page_width, page_height)) is not None:
+            positions = align_shelf_columns(positions, blocks, scales, page_width)
             break
         if (columns := pack_shelves([(h, w) for w, h in sizes], page_height, page_width)) is not None:
             positions = [(y, x) for x, y in columns]
@@ -687,44 +1143,150 @@ def draw_inline(page, component, start, elbow, rail, row, direction, color, has_
     page.draw_polyline([start, elbow, (rail, row)], color=color, width=1.05)
     page.draw_line((rail, row), (center - direction * half, row), color=color, width=1.05)
     draw_symbol(page, box, template.asset, flipped)
-    text(page, center - width(component.caption, COMPONENT_FONT) / 2, box.y1 + COMPONENT_BASELINE,
-         component.caption, COMPONENT_FONT, color=MUTED)
+    caption = component.caption
+    if caption.parts:
+        caption.draw(page, center - caption.width() / 2, box.y1 + 3)
+    else:
+        text(page, center - caption.width() / 2, box.y1 + COMPONENT_BASELINE,
+             caption.text, COMPONENT_FONT, color=MUTED)
     rail += direction * (clearance + span)
     if has_label:
         page.draw_line((center + direction * half, row), (rail, row), color=color, width=1.05)
     return rail
 
 
+def draw_group_part(page, part, start, end, color):
+    x1, y1 = start
+    x2, y2 = end
+    vertical = x1 == x2
+    angle = artwork_angle(part.near, part.far, vertical, y2 > y1 if vertical else x2 > x1)
+    sign = 1 if angle < 180 else -1
+    a, b, c, d = (0, sign, -sign, 0) if vertical else (sign, 0, 0, sign)
+    w, h = part.template.size
+    left, top = min(0, a * w + c * h), min(0, b * w + d * h)
+    sw, sh = (h, w) if vertical else (w, h)
+    transform = f"matrix({a} {b} {c} {d} {-left} {-top})"
+    asset = transform_symbol(part.template.asset, (sw, sh), transform)
+    mid = (part.near[0] + part.far[0]) / 2
+    level = part.near[1]
+    origin = ((x1 + x2) / 2 - (a * mid + c * level - left) * COMPONENT_SCALE,
+              (y1 + y2) / 2 - (b * mid + d * level - top) * COMPONENT_SCALE)
+    ox, oy = origin
+    box = pdf.Rect(ox, oy, ox + sw * COMPONENT_SCALE, oy + sh * COMPONENT_SCALE)
+
+    def anchor(pin):
+        x, y, _ = pin
+        return (ox + (a * x + c * y - left) * COMPONENT_SCALE,
+                oy + (b * x + d * y - top) * COMPONENT_SCALE)
+
+    page.draw_line(start, anchor(part.near), color=color, width=1.05)
+    page.draw_line(anchor(part.far), end, color=color, width=1.05)
+    draw_symbol(page, box, asset)
+    caption = part.caption
+    cx, cy = (x1 + x2) / 2, (y1 + y2) / 2
+    if caption.parts:
+        if vertical:
+            caption.draw(page, box.x1 + 5, cy - caption.height() / 2)
+        else:
+            caption.draw(page, cx - caption.width() / 2, box.y1 + 3)
+    elif vertical:
+        text(page, box.x1 + 5, cy, caption.text, COMPONENT_FONT, color=MUTED, center_y=True)
+    else:
+        text(page, cx - caption.width() / 2, box.y1 + COMPONENT_BASELINE,
+             caption.text, COMPONENT_FONT, color=MUTED)
+
+
+def draw_group_side(page, group, box, scale, offset, font, color):
+    side = group.side
+    vertical = side in ("top", "bottom")
+    sign = -1 if side in ("left", "top") else 1
+    edge = {"left": box.x0, "right": box.x1, "top": box.y0, "bottom": box.y1}[side]
+    positions = group.positions(scale)
+
+    def point(u, v):
+        along = edge + sign * u
+        return (box.x0 + v, along) if vertical else (along, box.y0 + v)
+
+    for lane, row in zip(group.lanes, positions, strict=True):
+        x, y, _ = lane.anchor
+        start = (box.x0 + x * scale, box.y0 + y * scale)
+        cursor = offset + 20
+        page.draw_line(start, point(cursor, row), color=color, width=1.05)
+        for part, center in zip(lane.parts, lane.centers, strict=True):
+            half = group_part_size(part, vertical)[0] / 2
+            near, far = offset + center - half, offset + center + half
+            page.draw_line(point(cursor, row), point(near, row), color=color, width=1.05)
+            draw_group_part(page, part, point(near, row), point(far, row), color)
+            cursor = far
+        end = offset + lane.end
+        page.draw_line(point(cursor, row), point(end, row), color=color, width=1.05)
+        if lane.name:
+            if lane.label_vertical:
+                half = width(lane.name, font, True) / 2
+                x, y = point(end + 5 + half, row)
+                text(page, x - half, y, lane.name, font, color=color, mono=True, center_y=True,
+                     morph=(pdf.Point(x, y), pdf.Matrix(-90)))
+            else:
+                x, y = point(end + (font / 2 + 4 if vertical else 5), row)
+                if vertical:
+                    x -= width(lane.name, font, True) / 2
+                text(page, x, y, lane.name, font, color=color, mono=True,
+                     right=side == "left", center_y=True)
+    for part, (a, b), distance in group.branches:
+        start, end = (point(offset + distance, positions[i]) for i in (a, b))
+        draw_group_part(page, part, start, end, color)
+        for junction in (start, end):
+            page.draw_circle(junction, 1.8, color=None, fill=color)
+
+
 def draw_device(page, x0, y0, block, scale, colors):
     dw, dh = block.size(scale)
     x1, y1 = x0 + dw, y0 + dh
     center = x0 + block.horizontal_space(scale)[0]
-    if not block.compact_caption:
-        text(page, center - width(block.heading, 14) / 2, y0 + 19, block.heading, 14)
-        text(page, center - width(block.note, 9) / 2, y0 + 32, block.note, 9, color=MUTED)
-        page.draw_line((x0 + 10, y0 + 38), (x1 - 10, y0 + 38), color=RULE, width=.5)
-
+    caption = block.note
+    caption_x = center - caption.width() / 2
     template = block.template
-    _, top, _, _ = block.insets
+    _, top, _, _, above, below = block.margins(scale)
     w, h = template.size
+    if not block.compact_caption:
+        heading = block.heading
+        heading_x = center - heading.width() / 2
+        if heading.parts:
+            heading.draw(page, heading_x, y0 + 3, INK)
+        else:
+            text(page, heading_x, y0 + 19, heading.text, heading.font)
+        title_extra = heading.height_beyond(19)
+        if caption.parts:
+            caption.draw(page, caption_x, y0 + 25 + title_extra)
+        else:
+            text(page, caption_x, y0 + 32 + title_extra, caption.text, COMPONENT_FONT, color=MUTED)
+        separator = y0 + 38 + block.header_extra()
+        page.draw_line((x0 + 10, separator), (x1 - 10, separator), color=RULE, width=.5)
+
     ox, oy = center - w * scale / 2, y0 + top
     box = pdf.Rect(ox, oy, ox + w * scale, oy + h * scale)
     real_photo = template.view == "photo"
     if real_photo:
-        page.insert_image(box, filename=template.asset)
+        page.insert_image(box, filename=template.asset, rotate=(-template.rotation) % 360)
     else:
         draw_symbol(page, box, template.asset)
     if block.compact_caption:
-        text(page, center - width(block.heading, COMPONENT_FONT) / 2, box.y1 + 6,
-             block.heading, COMPONENT_FONT, color=MUTED)
+        if caption.parts:
+            caption.draw(page, caption_x, box.y1 + below + 3)
+        else:
+            text(page, caption_x, box.y1 + 6, caption.text, COMPONENT_FONT, color=MUTED)
 
     for side, entries in block.grouped.items():
         if not entries:
             continue
         is_vertical = side in ("top", "bottom")
+        if side in block.group_sides:
+            offset = above if side == "top" else below if side == "bottom" else 0
+            draw_group_side(page, block.group_sides[side], box, scale, offset, block.net_font, colors["external"])
+            continue
         if not is_vertical:
             preferred = [oy + lead.anchor[1] * scale for lead in entries]
-            low = y0 + (6 if block.compact_caption else 50)
+            low = y0 + (6 if block.compact_caption else 50 + block.header_extra())
             rows = lead_rows(entries, preferred, low, y1 - 10, block.net_spacing, block.net_font)
         for index, lead in enumerate(entries):
             x, y, _ = lead.anchor
@@ -732,7 +1294,7 @@ def draw_device(page, x0, y0, block, scale, colors):
             if is_vertical:
                 first, spacing, _ = block.rails[side]
                 offset = first + (len(entries) - index - 1) * spacing
-                row = box.y0 - offset if side == "top" else box.y1 + offset
+                row = box.y0 - offset - above if side == "top" else box.y1 + offset + below
                 elbow = (a, row)
             else:
                 row = rows[index]
@@ -803,10 +1365,19 @@ def draw_photo_marks(page, box, marks, *, color, compact=False):
 
 
 def compose(path):
-    data, sheets, devices, templates, nets, members, endpoint_names, inline = project_data(path)
+    data, sheets, devices, templates, nets, members, endpoint_names, inline, groups, placed = project_data(path)
+    following_labels = {name for name, net in nets.items() if net["label_rotation"] == "follow"}
     colors = {role: tuple(channel / 255 for channel in bytes.fromhex(value[1:]))
               for role, value in data["colors"].items()}
     sheet_order = {sheet: i for i, sheet in enumerate(sheets)}
+
+    def make_part(link, direction):
+        ident, near_pin, far_pin = link
+        template = templates[ident]
+        near, far = template.anchors[near_pin], template.anchors[far_pin]
+        angle = artwork_angle(near, far, *direction) if direction else 0
+        return InlinePart(template, near, far, component_caption(devices[ident], template, angle))
+
     document = pdf.open()
     try:
         for _ in sheets:
@@ -831,19 +1402,33 @@ def compose(path):
             edge = 394 if photo else 810
             blocks = []
             for device in rows:
-                if device.get("inline_at") is not None:
-                    continue
                 ident = device["id"]
+                if device.get("inline_at") is not None or ident in placed:
+                    continue
                 template = templates[ident]
+                rotation = device.get("rotation", 0)
+                template = rotate_template(template, rotation)
                 tags = {pin: name for pin in template.anchors
                         if (name := members.get(f"{ident}.{pin}")) is not None}
-                attached = {}
-                for pin, (component, near, far) in inline.get(ident, {}).items():
-                    other = templates[component]
-                    attached[pin] = (InlinePart(other, other.anchors[near], other.anchors[far],
-                                                component_caption(devices[component], other)),
-                                     members.get(f"{component}.{far}", ""))
-                blocks.append(device_block(device, template, tags, attached))
+                attached = {pin: (link, members.get(f"{link[0]}.{link[2]}", ""))
+                            for pin, link in inline.get(ident, {}).items()}
+                grouped = groups.get(ident, [])
+                block = device_block(device, template, tags, attached, grouped, make_part, following_labels)
+                if template.adjustable_pins and block.group_sides:
+                    minimum = template.public["min_scale"]
+                    if any(group.minimum_scale() > minimum for group in block.group_sides.values()):
+                        clearances = []
+                        for group in block.group_sides.values():
+                            for first, second, gap in zip(group.lanes, group.lanes[1:], group.gaps):
+                                before, after = (second, first) if rotation in (90, 180) else (first, second)
+                                clearances.append((before.pin, after.pin, (gap + .01) / minimum))
+                        template = load_template(device["template"], device.get("view"), device.get("parameters"),
+                                                 internal_color=data["colors"]["internal"],
+                                                 sizing=device.get("layout"), clearances=clearances)
+                        require(tags.keys() <= template.anchors.keys(), "重排后的符号缺少已接线管脚")
+                        block = device_block(device, rotate_template(template, rotation), tags, attached, grouped,
+                                             make_part, following_labels)
+                blocks.append(block)
             for (x, y), block, scale in layout_devices(blocks, edge - 32, 430, sheet):
                 draw_device(page, 32 + x, 108 + y, block, scale, colors)
             if photo:

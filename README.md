@@ -43,7 +43,7 @@ CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUSTFLAGS="-C target-feature=+crt-static" \
 
 工具版本采用 `主版本.次版本.修订号`。发布时同步更新 `wiring_version.py`、`native/Cargo.toml` 和锁文件。重新构建后，核对源码版和 Windows 版的 `--version`、EXE 文件属性及代表性工程出图。Git 标签 `v<版本号>` 指向已经验证的发布提交。[源码版本](wiring_version.py) · [原生构建配置](native/Cargo.toml)
 
-当前工具读取 `"version": 1` 的工程 JSON。`型号@版本` 选定器件模板版本。[工程格式](skills/test-wiring/references/projects.md) · [模板格式](skills/test-wiring/references/templates.md)
+当前工具读取 v1 和 v2 工程 JSON。引线组、实例旋转、尺寸和管脚间距，以及器件文字和网名旋转配置使用 `"version": 2`。`型号@版本` 选定器件模板版本。[工程格式](skills/test-wiring/references/projects.md) · [模板格式](skills/test-wiring/references/templates.md)
 
 ## 器件库
 
@@ -62,6 +62,7 @@ CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUSTFLAGS="-C target-feature=+crt-static" \
 - 中盛参数化工程展示站号和通道数设置。[工程](projects/zhongsheng-voltage/project-channels.json) · [接线图](projects/zhongsheng-voltage/wiring-channels.svg) · [继电器用法](library/中盛16入16出继电器模块/1/README.md) · [采集模块用法](library/中盛8通道电压采集模块/1/README.md)
 - 中盛继电器串联示例将 100 Ω 和 1 kΩ 电阻画在模块两侧的端子引线上。[工程](projects/zhongsheng-voltage/project-inline.json) · [接线图](projects/zhongsheng-voltage/wiring-inline.svg)
 - 多配件示例在同一页展示开关电源、中盛继电器、电压采集模块、串联电阻和独立电容。[工程](projects/zhongsheng-voltage/project-multi-part.json) · [接线图](projects/zhongsheng-voltage/wiring-multi-part.svg)
+- 反馈滤波示例从电压采集模块的 1、2 通道直出，自动拉开管脚行距，并在两根正端引线之间竖画跨接电容。[工程](projects/zhongsheng-voltage/project-feedback-filter.json) · [接线图](projects/zhongsheng-voltage/wiring-feedback-filter.svg)
 - 行程开关与中间继电器工程展示重复开关和多组转换触点。[S2、S3 串接工程](projects/limit-switch/project.json) · [四组触点工程](projects/中间继电器/project.json) · [四组触点接线图](projects/中间继电器/wiring.svg)
 - 气阀控制和治具供电工程展示组合线路及其可配置的开关位号。[气阀控制工程](projects/air-valve-control/project.json) · [治具供电工程](projects/治具供电/project.json) · [治具供电接线图](projects/治具供电/wiring.svg)
 - 常用电路元件工程展示独立符号及串画到继电器引线上的功率电阻。在元件实例填写 `inline_at` 选择组合端子，接线仍由 `nets` 定义。[工程](projects/常用电路元件/project.json) · [继电器与功率电阻接线](projects/常用电路元件/wiring-p01.svg) · [元件符号一览](projects/常用电路元件/wiring-p02.svg) · [组合绘制规则](skills/test-wiring/references/projects.md#独立或组合绘制)

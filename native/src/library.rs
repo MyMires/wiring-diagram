@@ -8,6 +8,7 @@ use anyhow::{Context, Result, bail, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use image::{ImageFormat, ImageReader};
 use include_dir::{Dir, include_dir};
+use serde::Deserialize;
 use serde_json::{Value, json};
 use xmltree::{Element, XMLNode};
 
@@ -54,19 +55,64 @@ pub struct Anchor {
     pub side: Side,
 }
 
+#[derive(Clone)]
 pub enum Asset {
     Symbol(String),
     Photograph(Photo),
 }
 
+#[derive(Clone)]
 pub struct Template {
     pub public: Value,
     pub asset: Asset,
     pub size: (f32, f32),
     pub anchors: Vec<Anchor>,
+    pub adjustable_pins: bool,
+    pub rotation: u16,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SymbolLayout {
+    width: Option<f32>,
+    height: Option<f32>,
+    #[serde(default)]
+    pin_spacing: HashMap<String, f32>,
+}
+
+pub type PinClearance<'a> = (&'a str, &'a str, f32);
+
 impl Template {
+    pub fn rotate(&mut self, rotation: u16) {
+        let (w, h) = self.size;
+        let (a, b, c, d, e, f) = match rotation {
+            0 => return,
+            90 => (0.0, 1.0, -1.0, 0.0, h, 0.0),
+            180 => (-1.0, 0.0, 0.0, -1.0, w, h),
+            270 => (0.0, -1.0, 1.0, 0.0, 0.0, w),
+            _ => unreachable!("project orientation is validated before drawing"),
+        };
+        let sides = [Side::Top, Side::Right, Side::Bottom, Side::Left];
+        for anchor in &mut self.anchors {
+            (anchor.x, anchor.y) = (
+                a * anchor.x + c * anchor.y + e,
+                b * anchor.x + d * anchor.y + f,
+            );
+            let index = sides.iter().position(|&side| side == anchor.side).unwrap();
+            anchor.side = sides[(index + usize::from(rotation / 90)) % 4];
+        }
+        if matches!(rotation, 90 | 270) {
+            self.size = (h, w);
+        }
+        if let Asset::Symbol(svg) = &mut self.asset {
+            let (w, h) = self.size;
+            *svg = format!(
+                r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {w} {h}" width="{w}" height="{h}"><g transform="matrix({a} {b} {c} {d} {e} {f})">{svg}</g></svg>"#
+            );
+        }
+        self.rotation = rotation;
+    }
+
     pub fn component_anchors(&self) -> Option<[usize; 2]> {
         let [a, b] = self.anchors.as_slice() else {
             return None;
@@ -82,6 +128,7 @@ impl Template {
     }
 }
 
+#[derive(Clone)]
 pub struct Photo {
     pub width: f32,
     pub height: f32,
@@ -208,6 +255,17 @@ pub fn load(
     parameters: Option<&Value>,
     color: &str,
 ) -> Result<Template> {
+    load_with_layout(identity, view, parameters, color, None, &[])
+}
+
+pub fn load_with_layout(
+    identity: &str,
+    view: Option<&str>,
+    parameters: Option<&Value>,
+    color: &str,
+    sizing: Option<&SymbolLayout>,
+    clearances: &[PinClearance<'_>],
+) -> Result<Template> {
     let (model, version) = identity
         .split_once('@')
         .map_or((identity, None), |(m, v)| (m, Some(v)));
@@ -279,7 +337,9 @@ pub fn load(
         counts.insert(name.clone(), value);
     }
 
+    let parameterized = specs.is_some();
     let symbol = folder.join("symbol.svg");
+    let layout_path = folder.join("channel-layout.json");
     let photo = folder.join("photo.json");
     let views: Vec<_> = [("symbol", &symbol), ("photo", &photo)]
         .into_iter()
@@ -290,6 +350,34 @@ pub fn load(
         .with_context(|| format!("配件缺少图面模板 {identity}"))?;
     ensure!(views.contains(&view), "配件 {identity} 不支持图面 {view:?}");
     public["views"] = json!(views);
+    let layout = if parameterized && LIBRARY.get_file(&layout_path).is_some() {
+        Some(read(layout_path.clone())?)
+    } else {
+        None
+    };
+    let adjustable_pins = view == "symbol"
+        && layout
+            .as_ref()
+            .is_some_and(|layout| layout["sections"].is_object());
+    let generated = !clearances.is_empty()
+        || sizing.is_some_and(|sizing| {
+            sizing.width.is_some() || sizing.height.is_some() || !sizing.pin_spacing.is_empty()
+        });
+    ensure!(
+        !generated || adjustable_pins,
+        "{identity} 当前图面不支持调整符号尺寸或管脚间距"
+    );
+    if let Some(sizing) = sizing {
+        ensure!(
+            sizing
+                .width
+                .iter()
+                .chain(&sizing.height)
+                .chain(sizing.pin_spacing.values())
+                .all(|&value| value > 0.0 && value <= 10000.0),
+            "layout 尺寸和间距应为 0 到 10000 的正数"
+        );
+    }
     if view == "photo" {
         ensure!(!variant, "{identity} 的实物图面不支持重排通道数");
         let config = read(photo)?;
@@ -317,13 +405,22 @@ pub fn load(
             asset: Asset::Photograph(photo),
             size,
             anchors,
+            adjustable_pins,
+            rotation: 0,
         });
     }
 
     let mut root = Element::parse(file(symbol)?)?;
-    if variant {
-        let layout = read(folder.join("channel-layout.json"))?;
-        root = configure(root, &mut ports, &layout, &counts)?;
+    if variant || generated {
+        let layout = match layout {
+            Some(value) => value,
+            None => read(layout_path)?,
+        };
+        root = if generated {
+            channel_symbol(&layout, &counts, sizing, clearances)?
+        } else {
+            configure(root, &mut ports, &layout, &counts)?
+        };
         public["model"] = json!(format_counts(string(&layout, "model")?, &counts));
     }
     let size = symbol_size(&root)?;
@@ -368,10 +465,10 @@ pub fn load(
         Ok(())
     })?;
     ensure!(
-        variant || anchors.len() == ports.len(),
+        variant || generated || anchors.len() == ports.len(),
         "模板端子与锚点不一致 {identity}"
     );
-    if variant {
+    if variant || generated {
         public["ports"] = json!(
             anchors
                 .iter()
@@ -430,6 +527,8 @@ pub fn load(
         asset: Asset::Symbol(String::from_utf8(buffer)?),
         size,
         anchors,
+        adjustable_pins,
+        rotation: 0,
     })
 }
 
@@ -570,7 +669,7 @@ fn configure(
         })?;
         ensure!(labels.is_empty(), "模块图形缺少参数文字位置");
     } else {
-        root = channel_symbol(layout, counts)?;
+        root = channel_symbol(layout, counts, None, &[])?;
     }
     Ok(root)
 }
@@ -666,9 +765,14 @@ fn repeat_relay(
     Ok(())
 }
 
-fn channel_symbol(layout: &Value, counts: &HashMap<String, i64>) -> Result<Element> {
+fn channel_symbol(
+    layout: &Value,
+    counts: &HashMap<String, i64>,
+    sizing: Option<&SymbolLayout>,
+    clearances: &[PinClearance<'_>],
+) -> Result<Element> {
     use std::fmt::Write;
-    let w = number(&layout["width"])?;
+    let w = number(&layout["width"])?.max(sizing.and_then(|layout| layout.width).unwrap_or(0.0));
     let pitch = number(&layout["pitch"])?;
     let first_y = number(&layout["first_y"])?;
     let gap = 7.0;
@@ -731,12 +835,53 @@ fn channel_symbol(layout: &Value, counts: &HashMap<String, i64>) -> Result<Eleme
             }
         }
     }
-    let h = pins
+    if sizing.is_some_and(|layout| !layout.pin_spacing.is_empty()) || !clearances.is_empty() {
+        let manual = sizing.map(|layout| &layout.pin_spacing);
+        let gaps: HashMap<_, _> = clearances
+            .iter()
+            .map(|&(before, after, gap)| (after, (before, gap)))
+            .collect();
+        let mut positions: HashMap<String, f32> = HashMap::new();
+        let mut movements: [Vec<(f32, f32)>; 2] = [Vec::new(), Vec::new()];
+        for (left, y, pin) in &mut pins {
+            let rows = &mut movements[usize::from(*left)];
+            let minimum = manual.and_then(|values| values.get(pin));
+            let mut position = *y;
+            if let Some(&(old, new)) = rows.last() {
+                position = (*y + new - old).max(new + minimum.copied().unwrap_or(0.0));
+            } else {
+                ensure!(minimum.is_none(), "{pin} 前没有同侧管脚可调整间距");
+            }
+            if let Some(&(before, gap)) = gaps.get(pin.as_str()) {
+                let previous = positions
+                    .get(before)
+                    .with_context(|| format!("重排端子 {before}、{pin} 的顺序不一致"))?;
+                position = position.max(previous + gap);
+            }
+            positions.insert(pin.clone(), position);
+            rows.push((*y, position));
+            *y = position;
+        }
+        ensure!(
+            manual.is_none_or(|values| values.keys().all(|pin| positions.contains_key(pin))),
+            "layout.pin_spacing 引用了不存在的管脚"
+        );
+        for (left, y, _) in &mut dividers {
+            if let Some([first, last]) = movements[usize::from(*left)]
+                .windows(2)
+                .find(|pair| (pair[0].0..=pair[1].0).contains(y))
+            {
+                *y = first.1 + (last.1 - first.1) * (*y - first.0) / (last.0 - first.0);
+            }
+        }
+    }
+    let h = (pins
         .iter()
         .map(|(_, y, _)| *y)
         .reduce(f32::max)
         .context("模块图形缺少端子")?
-        + 6.0;
+        + 6.0)
+        .max(sizing.and_then(|layout| layout.height).unwrap_or(0.0));
     let mut svg = format!(
         r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {w} {h}"><rect x="17" y="1" width="{}" height="{}" rx="5" fill="#f2f7fa" stroke="#6a879b"/>"##,
         w - 34.0,

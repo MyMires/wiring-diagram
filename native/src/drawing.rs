@@ -13,6 +13,10 @@ use svg2pdf::{ConversionOptions, usvg};
 use crate::library::{Anchor, Asset, Photo, SIDES, Side, Template, photo_point, string};
 use crate::project::{Device, Plan, SheetPhoto};
 
+#[path = "grouped_drawing.rs"]
+mod grouped;
+use grouped::{GroupSide, inline_part, lead_orientation};
+
 const FONT_BYTES: &[u8] = include_bytes!("../assets/NotoSansCJKsc-Regular.otf");
 const FONT_NAME: &str = "Noto Sans CJK SC";
 const PAGE: (f32, f32) = (842.0, 595.0);
@@ -144,6 +148,34 @@ impl Canvas {
         .unwrap();
     }
 
+    fn rotated_photo(&mut self, frame: Box2, photo: &Photo, rotation: u16) -> Result<()> {
+        if rotation == 0 {
+            self.photo(frame, photo);
+            return Ok(());
+        }
+        let (w, h) = if matches!(rotation, 90 | 270) {
+            (frame.h, frame.w)
+        } else {
+            (frame.w, frame.h)
+        };
+        let (x, y) = (frame.x + frame.w / 2.0, frame.y + frame.h / 2.0);
+        write!(
+            self.0,
+            r#"<g transform="translate({x} {y}) rotate({rotation})">"#
+        )?;
+        self.photo(
+            Box2 {
+                x: -w / 2.0,
+                y: -h / 2.0,
+                w,
+                h,
+            },
+            photo,
+        );
+        self.0.push_str("</g>");
+        Ok(())
+    }
+
     fn symbol(&mut self, frame: Box2, scale: f32, svg: &str, flipped: bool) -> Result<()> {
         let (x, horizontal_scale) = if flipped {
             (frame.right(), -scale)
@@ -159,22 +191,132 @@ impl Canvas {
     }
 }
 
+#[derive(Clone)]
+struct Caption {
+    text: String,
+    parts: Vec<(String, u16)>,
+    font: f32,
+}
+
+impl Caption {
+    fn fields(fields: &[(&str, u16)], separator: &str, font: f32) -> Self {
+        let fields: Vec<_> = fields.iter().filter(|(text, _)| !text.is_empty()).collect();
+        if fields.iter().any(|(_, angle)| *angle != 0) {
+            let mut parts: Vec<(String, u16)> = Vec::new();
+            for &(text, angle) in fields {
+                if let Some((previous, _)) = parts
+                    .last_mut()
+                    .filter(|(_, last)| angle != 0 && *last == angle)
+                {
+                    previous.push_str(separator);
+                    previous.push_str(text);
+                } else {
+                    parts.push((text.to_owned(), angle));
+                }
+            }
+            Self {
+                text: String::new(),
+                parts,
+                font,
+            }
+        } else {
+            let text = fields
+                .into_iter()
+                .map(|&(text, _)| text)
+                .collect::<Vec<_>>()
+                .join(separator);
+            Self {
+                text,
+                parts: Vec::new(),
+                font,
+            }
+        }
+    }
+
+    fn has_rotation(&self) -> bool {
+        !self.parts.is_empty()
+    }
+
+    fn part_size(&self, text: &str, angle: u16) -> Point {
+        let length = width(text, self.font) + 2.0;
+        let height = self.font * (14.0 / COMPONENT_FONT);
+        if matches!(angle, 90 | 270) {
+            (height, length)
+        } else {
+            (length, height)
+        }
+    }
+
+    fn width(&self) -> f32 {
+        if self.has_rotation() {
+            self.parts
+                .iter()
+                .map(|(text, angle)| self.part_size(text, *angle).0)
+                .sum::<f32>()
+                + 5.0 * (self.parts.len() - 1) as f32
+        } else {
+            width(&self.text, self.font)
+        }
+    }
+
+    fn height(&self) -> f32 {
+        self.parts
+            .iter()
+            .map(|(text, angle)| self.part_size(text, *angle).1)
+            .fold(10.0, f32::max)
+    }
+
+    fn height_beyond(&self, available: f32) -> f32 {
+        if self.has_rotation() {
+            (self.height() - available).max(0.0)
+        } else {
+            0.0
+        }
+    }
+
+    fn draw(&self, page: &mut Canvas, (mut x, y): Point, color: &str) {
+        let cy = y + self.height() / 2.0;
+        for (text, angle) in &self.parts {
+            let (w, _) = self.part_size(text, *angle);
+            let cx = x + w / 2.0;
+            let baseline = center_to_baseline(text, self.font);
+            if *angle == 0 {
+                page.text((cx, cy + baseline), text, self.font, color, Align::Middle);
+            } else {
+                write!(
+                    page.0,
+                    r#"<g transform="translate({cx} {cy}) rotate({angle})">"#
+                )
+                .unwrap();
+                page.text((0.0, baseline), text, self.font, color, Align::Middle);
+                page.0.push_str("</g>");
+            }
+            x += w + 5.0;
+        }
+    }
+}
+
+#[derive(Clone)]
 struct InlinePart<'a> {
     template: &'a Template,
     near: &'a Anchor,
     far: &'a Anchor,
-    caption: String,
+    caption: Caption,
 }
 
 impl InlinePart<'_> {
     fn width(&self) -> f32 {
-        (self.template.size.0 * COMPONENT_SCALE).max(width(&self.caption, COMPONENT_FONT) + 6.0)
+        (self.template.size.0 * COMPONENT_SCALE).max(self.caption.width() + 6.0)
     }
 
     fn extents(&self) -> Point {
         let above = self.near.y * COMPONENT_SCALE;
-        let below = self.template.size.1 * COMPONENT_SCALE - above + COMPONENT_BASELINE + 3.0;
+        let below = self.template.size.1 * COMPONENT_SCALE - above + self.caption_depth();
         (above, below)
+    }
+
+    fn caption_depth(&self) -> f32 {
+        COMPONENT_BASELINE + 3.0 + self.caption.height_beyond(7.0)
     }
 }
 
@@ -261,7 +403,7 @@ mod tests {
                 template: &template,
                 near: anchor,
                 far: &template.anchors[far],
-                caption: "R1 电阻 1 kΩ".into(),
+                caption: Caption::fields(&[("R1 电阻 1 kΩ", 0)], " ", COMPONENT_FONT),
             }),
         };
         let leads = [ordinary(), attached(), ordinary(), attached()];
@@ -275,6 +417,188 @@ mod tests {
         let rows = lead_rows(&leads, close.into_iter(), 55.0, 140.0, 9.0, 8.0);
         assert_eq!(&rows[..3], &close[..3]);
         assert!(rows[3] > close[3]);
+        Ok(())
+    }
+
+    #[test]
+    fn feedback_group_straightens_leads_by_spacing_the_module_pins() -> Result<()> {
+        let project = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../projects/zhongsheng-voltage/project-feedback-filter.json");
+        let plan = crate::project::load(&project)?;
+        let (device, original) = &plan.devices[0];
+        let adjusted = reflow_template(device, original, &plan)?.context("缺少重排后的符号")?;
+        assert!(adjusted.size.1 > original.size.1);
+        let block = Block::new(device, &adjusted, &plan)?;
+        let side = block.group_sides[1].as_ref().context("缺少引线组")?;
+        let minimum = adjusted.public["min_scale"].as_f64().unwrap() as f32;
+        assert!(side.minimum_scale()? <= minimum + 0.001);
+
+        let pages = compose(&plan)?;
+        let svg = &pages[0].svg;
+        assert!(!svg.contains("<polyline"));
+        assert!(svg.contains("matrix(0 1 -1 0 0 0)"));
+        assert_eq!(svg.matches(r#"r="1.8" fill="#).count(), 2);
+        assert_eq!(
+            plan.nets["M1-A1+"],
+            serde_json::json!(["M1.A1+", "R1.2", "C1.1"])
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn grouped_top_and_bottom_pins_draw_vertical_series_and_horizontal_bridge() -> Result<()> {
+        let project = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../projects/zhongsheng-voltage/project-feedback-filter.json");
+        let mut plan = crate::project::load(&project)?;
+        for (side, y) in [(Side::Top, 2.0), (Side::Bottom, 68.0)] {
+            let template = &mut plan.devices[0].1;
+            template.adjustable_pins = false;
+            template.size = (310.0, 70.0);
+            let mut artwork = String::from(
+                r##"<svg viewBox="0 0 310 70"><rect x="5" y="7" width="300" height="56" fill="#fff" stroke="#1c5c94"/>"##,
+            );
+            for (i, pin) in ["A1+", "A1-", "A2+", "A2-"].into_iter().enumerate() {
+                let anchor = template
+                    .anchors
+                    .iter_mut()
+                    .find(|anchor| anchor.pin == pin)
+                    .unwrap();
+                (anchor.x, anchor.y, anchor.side) = (10.0 + i as f32 * 95.0, y, side);
+                let inside = if side == Side::Top { 7.0 } else { 63.0 };
+                write!(
+                    artwork,
+                    r##"<line x1="{}" y1="{y}" x2="{}" y2="{inside}" stroke="#1c5c94"/>"##,
+                    anchor.x, anchor.x
+                )?;
+            }
+            artwork.push_str("</svg>");
+            template.asset = Asset::Symbol(artwork);
+            let pages = compose(&plan)?;
+            let svg = &pages[0].svg;
+            assert!(!svg.contains("<polyline"));
+            let series = if side == Side::Top {
+                "matrix(0 1 -1 0 0 0)"
+            } else {
+                "matrix(0 -1 1 0 0 0)"
+            };
+            assert_eq!(svg.matches(series).count(), 2);
+            assert_eq!(svg.matches("matrix(1 0 0 1 0 0)").count(), 1);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn rotating_a_tall_module_fits_the_page_and_preserves_the_nets() -> Result<()> {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../projects/zhongsheng-voltage/project-feedback-filter.json");
+        let mut project: serde_json::Value = serde_json::from_slice(&std::fs::read(path)?)?;
+        project["instances"][0]["layout"] = serde_json::json!({"height": 500});
+        let temp = tempfile::NamedTempFile::new()?;
+        std::fs::write(temp.path(), serde_json::to_vec(&project)?)?;
+        let tall = crate::project::load(temp.path())?;
+        assert!(compose(&tall).is_err());
+
+        project["instances"][0]["rotation"] = serde_json::json!(90);
+        std::fs::write(temp.path(), serde_json::to_vec(&project)?)?;
+        let rotated = crate::project::load(temp.path())?;
+        let (device, template) = &rotated.devices[0];
+        let oriented = drawing_template(device, template, &rotated)?.context("缺少旋转符号")?;
+        assert!(oriented.size.0 >= 500.0 && oriented.size.1 < 500.0);
+        assert!(
+            oriented
+                .anchors
+                .iter()
+                .any(|anchor| anchor.pin == "A1+" && anchor.side == Side::Bottom)
+        );
+        let pages = compose(&rotated)?;
+        assert!(!pages[0].svg.contains("<polyline"));
+        assert_eq!(tall.nets, rotated.nets);
+        Ok(())
+    }
+
+    #[test]
+    fn turning_a_long_note_fits_the_page_without_turning_the_part_identity() -> Result<()> {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../projects/zhongsheng-voltage/project-feedback-filter.json");
+        let mut project: serde_json::Value = serde_json::from_slice(&std::fs::read(path)?)?;
+        let note = "10 kΩ / 1% / Noise filter / Noise filter / Noise filter / CH1";
+        project["instances"][0]["layout"] = serde_json::json!({"width": 550});
+        project["instances"][1]["note"] = serde_json::json!(note);
+        let temp = tempfile::NamedTempFile::new()?;
+        std::fs::write(temp.path(), serde_json::to_vec(&project)?)?;
+        let horizontal = crate::project::load(temp.path())?;
+        assert!(compose(&horizontal).is_err());
+
+        project["instances"][1]["note_rotation"] = serde_json::json!(90);
+        std::fs::write(temp.path(), serde_json::to_vec(&project)?)?;
+        let vertical = crate::project::load(temp.path())?;
+        let pages = compose(&vertical)?;
+        assert!(pages[0].svg.contains("rotate(90)"));
+        assert!(pages[0].svg.contains(">R1</text>"));
+        assert!(pages[0].svg.contains(">电阻</text>"));
+        assert_eq!(horizontal.nets, vertical.nets);
+        Ok(())
+    }
+
+    #[test]
+    fn mounted_captions_follow_the_axis_and_module_titles_stay_horizontal() -> Result<()> {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../projects/zhongsheng-voltage/project-feedback-filter.json");
+        let mut project: serde_json::Value = serde_json::from_slice(&std::fs::read(path)?)?;
+        project["text_rotation"] = serde_json::json!("follow");
+        project["instances"][0]["rotation"] = serde_json::json!(90);
+        project["instances"][1]["reference_rotation"] = serde_json::json!(0);
+        let temp = tempfile::NamedTempFile::new()?;
+        std::fs::write(temp.path(), serde_json::to_vec(&project)?)?;
+        let plan = crate::project::load(temp.path())?;
+        let pages = compose(&plan)?;
+        let svg = &pages[0].svg;
+        let rotated: Vec<_> = svg
+            .split("rotate(90)")
+            .skip(1)
+            .filter_map(|part| part.split("</g>").next())
+            .collect();
+        assert!(
+            rotated
+                .iter()
+                .any(|part| part.contains(">电阻 10 kΩ</text>"))
+        );
+        for label in ["M1   中盛电压采集模块", "2通道", "R1", "C1 电容 100 nF"] {
+            let text = format!(">{label}</text>");
+            assert!(svg.contains(&text) && !rotated.iter().any(|part| part.contains(&text)));
+        }
+        assert!(!svg.contains("rotate(180)") && !svg.contains("rotate(270)"));
+        Ok(())
+    }
+
+    #[test]
+    fn net_labels_follow_the_last_segment_with_per_net_override() -> Result<()> {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../projects/zhongsheng-voltage/project-feedback-filter.json");
+        let mut project: serde_json::Value = serde_json::from_slice(&std::fs::read(path)?)?;
+        project["instances"][0]["rotation"] = serde_json::json!(90);
+        project["net_label_rotation"] = serde_json::json!("follow");
+        project["nets"][1]["label_rotation"] = serde_json::json!("horizontal");
+        let temp = tempfile::NamedTempFile::new()?;
+        std::fs::write(temp.path(), serde_json::to_vec(&project)?)?;
+        let plan = crate::project::load(temp.path())?;
+        let pages = compose(&plan)?;
+        let svg = &pages[0].svg;
+        let labels: Vec<_> = svg
+            .split("rotate(90)")
+            .skip(1)
+            .filter_map(|part| part.split("</g>").next())
+            .collect();
+        assert_eq!(
+            labels
+                .iter()
+                .filter(|part| part.contains(">DUT-TP21A</text>"))
+                .count(),
+            2
+        );
+        assert!(labels.iter().any(|part| part.contains(">DUT-J1-25</text>")));
+        assert!(svg.contains(">DUT-J1-26</text>"));
+        assert!(!labels.iter().any(|part| part.contains(">DUT-J1-26</text>")));
         Ok(())
     }
 }
@@ -314,23 +638,30 @@ fn captions<'a>(device: &'a Device, template: &'a Template) -> Result<(&'a str, 
     Ok((name, note))
 }
 
-fn component_caption(device: &Device, template: &Template) -> Result<String> {
+fn component_caption(device: &Device, template: &Template, artwork_angle: u16) -> Result<Caption> {
     let (name, note) = captions(device, template)?;
-    let mut caption = [device.reference.as_str(), name, note]
-        .into_iter()
-        .filter(|part| !part.is_empty())
-        .collect::<Vec<_>>()
-        .join(" ");
-    if let Some(station) = &device.station {
-        write!(caption, " 站号 {station}")?;
-    }
-    Ok(caption)
+    let [reference_angle, name_angle, note_angle] = device.text_angles(artwork_angle);
+    let station = device
+        .station
+        .as_ref()
+        .map(|station| format!("站号 {station}"))
+        .unwrap_or_default();
+    Ok(Caption::fields(
+        &[
+            (&device.reference, reference_angle),
+            (name, name_angle),
+            (note, note_angle),
+            (&station, 0),
+        ],
+        " ",
+        COMPONENT_FONT,
+    ))
 }
 
 struct Block<'a> {
     template: &'a Template,
-    heading: String,
-    note: String,
+    heading: Caption,
+    note: Caption,
     groups: [Vec<Lead<'a>>; 4],
     insets: (f32, f32, f32, f32),
     font_size: f32,
@@ -338,44 +669,62 @@ struct Block<'a> {
     compact_caption: bool,
     rails: [(f32, f32, f32); 2],
     component_columns: [Point; 4],
+    group_sides: [Option<GroupSide<'a>>; 4],
 }
 
 impl<'a> Block<'a> {
     fn new(device: &Device, template: &'a Template, plan: &'a Plan) -> Result<Self> {
         let (name, model) = captions(device, template)?;
+        let [reference_angle, name_angle, note_angle] = device.text_angles(0);
         let compact_caption = template.component_anchors().is_some();
-        let (heading, note) = if compact_caption {
-            (component_caption(device, template)?, String::new())
+        let heading = Caption::fields(
+            &[(&device.reference, reference_angle), (name, name_angle)],
+            "   ",
+            14.0,
+        );
+        let note = if compact_caption {
+            component_caption(device, template, 0)?
+        } else if note_angle != 0 && !model.is_empty() {
+            let station = device
+                .station
+                .as_ref()
+                .map(|station| format!("站号 {station}"))
+                .unwrap_or_default();
+            Caption::fields(&[(model, note_angle), (&station, 0)], " · ", COMPONENT_FONT)
         } else {
             let mut note = model.to_owned();
             if let Some(station) = &device.station {
                 write!(note, " · 站号 {station}")?;
             }
-            (format!("{}   {name}", device.reference), note)
+            Caption::fields(&[(&note, 0)], "", COMPONENT_FONT)
         };
+        let mut configured: [Vec<_>; 4] = Default::default();
+        for group in plan.lead_groups.get(&device.id).into_iter().flatten() {
+            let side = template
+                .anchors
+                .iter()
+                .find(|anchor| anchor.pin == group.runs[0].pin)
+                .context("缺少引线组端子")?
+                .side;
+            configured[SIDES.iter().position(|&value| value == side).unwrap()].push(group);
+        }
         let mut groups: [Vec<Lead<'_>>; 4] = Default::default();
         for anchor in &template.anchors {
             let key = format!("{}.{}", device.id, anchor.pin);
             let Some(name) = plan.members.get(&key) else {
                 continue;
             };
+            let side = SIDES.iter().position(|&side| side == anchor.side).unwrap();
             let (name, component) = if let Some(link) = plan.inline.get(&key) {
-                let (device, template) = &plan.devices[link.device];
-                let far = &template.anchors[link.far];
-                let net = plan.members.get(&format!("{}.{}", device.id, far.pin));
-                (
-                    net.map(String::as_str).unwrap_or(""),
-                    Some(InlinePart {
-                        template,
-                        near: &template.anchors[link.near],
-                        far,
-                        caption: component_caption(device, template)?,
-                    }),
-                )
+                let direction =
+                    (!configured[side].is_empty()).then(|| lead_orientation(anchor.side));
+                let part = inline_part(plan, link, direction)?;
+                let (device, _) = &plan.devices[link.device];
+                let net = plan.members.get(&format!("{}.{}", device.id, part.far.pin));
+                (net.map(String::as_str).unwrap_or(""), Some(part))
             } else {
                 (name.as_str(), None)
             };
-            let side = SIDES.iter().position(|side| *side == anchor.side).unwrap();
             groups[side].push(Lead {
                 anchor,
                 name,
@@ -400,7 +749,16 @@ impl<'a> Block<'a> {
         };
         let mut reserve = [padding; 4];
         let mut component_columns = [(0.0, 0.0); 4];
+        let mut group_sides = [None, None, None, None];
         for (i, group) in groups.iter().enumerate() {
+            let side = SIDES[i];
+            let on_side = &configured[i];
+            if !on_side.is_empty() {
+                group_sides[i] = Some(GroupSide::new(
+                    side, group, on_side, plan, font_size, spacing,
+                )?);
+                continue;
+            }
             let ordinary = group
                 .iter()
                 .filter(|lead| lead.component.is_none())
@@ -422,14 +780,31 @@ impl<'a> Block<'a> {
             }
         }
         let rails = [
-            vertical_rail(&groups[2], Side::Top, spacing, padding),
-            vertical_rail(&groups[3], Side::Bottom, spacing, padding),
+            if group_sides[2].is_none() {
+                vertical_rail(&groups[2], Side::Top, spacing, padding)
+            } else {
+                (0.0, 0.0, 0.0)
+            },
+            if group_sides[3].is_none() {
+                vertical_rail(&groups[3], Side::Bottom, spacing, padding)
+            } else {
+                (0.0, 0.0, 0.0)
+            },
         ];
         let insets = (
             reserve[0],
-            (if compact_caption { 0.0 } else { 38.0 }) + rails[0].2,
+            (if compact_caption {
+                0.0
+            } else {
+                38.0 + heading.height_beyond(19.0) + note.height_beyond(7.0)
+            }) + rails[0].2,
             reserve[1].max(reserve[2]).max(reserve[3]),
-            rails[1].2 + if compact_caption { 10.0 } else { 0.0 },
+            rails[1].2
+                + if compact_caption {
+                    10.0 + note.height_beyond(7.0)
+                } else {
+                    0.0
+                },
         );
         Ok(Self {
             template,
@@ -442,47 +817,147 @@ impl<'a> Block<'a> {
             compact_caption,
             rails,
             component_columns,
+            group_sides,
         })
     }
 
+    fn margins(&self, scale: f32) -> ((f32, f32, f32, f32), Point) {
+        let (mut left, mut top, mut right, mut bottom) = self.insets;
+        let (mut above, mut below) = (0.0_f32, 0.0_f32);
+        for (side, group) in SIDES.into_iter().zip(&self.group_sides) {
+            let Some(group) = group else { continue };
+            if matches!(side, Side::Left | Side::Right) {
+                let (a, b) = group.overflow(scale, self.template.size.1);
+                (above, below) = (above.max(a), below.max(b));
+                if side == Side::Left {
+                    left = left.max(group.depth);
+                } else {
+                    right = right.max(group.depth);
+                }
+            } else {
+                let (a, b) = group.overflow(scale, self.template.size.0);
+                (left, right) = (left.max(a), right.max(b));
+                if side == Side::Top {
+                    top += group.depth;
+                } else {
+                    bottom += group.depth;
+                }
+            }
+        }
+        ((left, top + above, right, bottom + below), (above, below))
+    }
+
     fn horizontal_space(&self, scale: f32) -> (f32, f32) {
+        let ((left, _, right, _), _) = self.margins(scale);
         let half_symbol = self.template.size.0 * scale / 2.0;
         let half_caption = if self.compact_caption {
-            width(&self.heading, COMPONENT_FONT) / 2.0 + 6.0
+            self.note.width() / 2.0 + 6.0
         } else {
-            width(&self.heading, 14.0).max(width(&self.note, 9.0)) / 2.0 + 10.0
+            self.heading.width().max(self.note.width()) / 2.0 + 10.0
         };
         (
-            (half_symbol + self.insets.0).max(half_caption),
-            (half_symbol + self.insets.2).max(half_caption),
+            (half_symbol + left).max(half_caption),
+            (half_symbol + right).max(half_caption),
         )
     }
 
     fn size(&self, scale: f32) -> (f32, f32) {
         let (left, right) = self.horizontal_space(scale);
-        let base: f32 = if self.compact_caption { 18.0 } else { 60.0 };
+        let ((_, top, _, bottom), _) = self.margins(scale);
+        let base: f32 = if self.compact_caption {
+            18.0
+        } else {
+            60.0 + self.header_extra()
+        };
         let mut min_height = base;
-        for group in &self.groups[..2] {
-            if !group.is_empty() {
+        for (group, layout) in self.groups[..2].iter().zip(&self.group_sides) {
+            if !group.is_empty() && layout.is_none() {
                 let limits = lead_row_limits(group, 0.0, self.spacing, self.font_size);
                 min_height = min_height.max(base - limits[0]);
             }
         }
         (
             left + right,
-            min_height.max(self.template.size.1 * scale + self.insets.1 + self.insets.3),
+            min_height.max(self.template.size.1 * scale + top + bottom),
         )
     }
 
-    fn scale(&self, factor: f32) -> Result<f32> {
-        if matches!(self.template.asset, Asset::Photograph(_)) {
-            return Ok((0.75 * factor).max(0.55));
-        }
-        let min = self.template.public["min_scale"]
-            .as_f64()
-            .context("模板缺少 min_scale")? as f32;
-        Ok((0.95 * factor).max(min))
+    fn header_extra(&self) -> f32 {
+        self.heading.height_beyond(19.0) + self.note.height_beyond(7.0)
     }
+
+    fn scale(&self, factor: f32) -> Result<f32> {
+        let mut scale = if matches!(self.template.asset, Asset::Photograph(_)) {
+            (0.75 * factor).max(0.55)
+        } else {
+            let min = self.template.public["min_scale"]
+                .as_f64()
+                .context("模板缺少 min_scale")? as f32;
+            (0.95 * factor).max(min)
+        };
+        for group in self.group_sides.iter().flatten() {
+            scale = scale.max(group.minimum_scale()?);
+        }
+        Ok(scale)
+    }
+}
+
+fn drawing_template(device: &Device, template: &Template, plan: &Plan) -> Result<Option<Template>> {
+    let rotated = (device.rotation != 0).then(|| {
+        let mut rotated = template.clone();
+        rotated.rotate(device.rotation);
+        rotated
+    });
+    let reflowed = reflow_template(device, rotated.as_ref().unwrap_or(template), plan)?;
+    Ok(reflowed.or(rotated))
+}
+
+fn reflow_template(device: &Device, template: &Template, plan: &Plan) -> Result<Option<Template>> {
+    if !template.adjustable_pins || !plan.lead_groups.contains_key(&device.id) {
+        return Ok(None);
+    }
+    let block = Block::new(device, template, plan)?;
+    let minimum = template.public["min_scale"]
+        .as_f64()
+        .context("模板缺少 min_scale")? as f32;
+    if block.scale(0.0)? <= minimum {
+        return Ok(None);
+    }
+    let clearances: Vec<_> = block
+        .group_sides
+        .iter()
+        .flatten()
+        .flat_map(|group| group.clearances(minimum))
+        .map(|(before, after, gap)| {
+            if matches!(device.rotation, 90 | 180) {
+                (after, before, gap)
+            } else {
+                (before, after, gap)
+            }
+        })
+        .collect();
+    let mut adjusted = crate::library::load_with_layout(
+        &device.template,
+        device.view.as_deref(),
+        device.parameters.as_ref(),
+        &plan.internal,
+        device.layout.as_ref(),
+        &clearances,
+    )?;
+    adjusted.rotate(device.rotation);
+    for anchor in &template.anchors {
+        if plan
+            .members
+            .contains_key(&format!("{}.{}", device.id, anchor.pin))
+        {
+            ensure!(
+                adjusted.anchors.iter().any(|after| after.pin == anchor.pin),
+                "重排后的符号缺少已接线管脚 {}",
+                anchor.pin
+            );
+        }
+    }
+    Ok(Some(adjusted))
 }
 
 fn place_rows(preferred: Vec<f32>, low: f32, high: f32, spacing: f32) -> Result<Vec<f32>> {
@@ -543,6 +1018,45 @@ fn align_columns(positions: &mut [Point], blocks: &[Block<'_>], scales: &[f32], 
     }
 }
 
+fn align_shelf_columns(
+    positions: &mut [Point],
+    blocks: &[Block<'_>],
+    scales: &[f32],
+    page_width: f32,
+) {
+    if positions[0].1 == positions[positions.len() - 1].1 {
+        return;
+    }
+    let mut columns: Vec<Point> = Vec::new();
+    let mut entries = Vec::new();
+    let (mut previous_y, mut column) = (None, 0);
+    for ((&(_, y), block), &scale) in positions.iter().zip(blocks).zip(scales) {
+        column = if previous_y == Some(y) { column + 1 } else { 0 };
+        previous_y = Some(y);
+        let (left, right) = block.horizontal_space(scale);
+        if let Some(bounds) = columns.get_mut(column) {
+            *bounds = (bounds.0.max(left), bounds.1.max(right));
+        } else {
+            columns.push((left, right));
+        }
+        entries.push((column, left));
+    }
+    let mut x = 0.0;
+    let centers: Vec<_> = columns
+        .into_iter()
+        .map(|(left, right)| {
+            let center = x + left;
+            x += left + right + 12.0;
+            center
+        })
+        .collect();
+    if x - 12.0 <= page_width {
+        for (position, (column, left)) in positions.iter_mut().zip(entries) {
+            position.0 = centers[column] - left;
+        }
+    }
+}
+
 fn layout(
     blocks: &[Block<'_>],
     (page_width, page_height): Point,
@@ -558,7 +1072,8 @@ fn layout(
             .zip(&scales)
             .map(|(block, scale)| block.size(*scale))
             .collect();
-        let positions = if let Some(positions) = pack(&sizes, (page_width, page_height)) {
+        let positions = if let Some(mut positions) = pack(&sizes, (page_width, page_height)) {
+            align_shelf_columns(&mut positions, blocks, &scales, page_width);
             positions
         } else {
             let columns: Vec<_> = sizes.iter().map(|&(w, h)| (h, w)).collect();
@@ -612,13 +1127,22 @@ fn draw_inline(
     page.wire(start, elbow, (rail, row), color);
     page.line((rail, row), (center - direction * half, row), color, 1.05);
     page.symbol(frame, COMPONENT_SCALE, svg, flipped)?;
-    page.text(
-        (center, frame.bottom() + COMPONENT_BASELINE),
-        &component.caption,
-        COMPONENT_FONT,
-        MUTED,
-        Align::Middle,
-    );
+    let caption = &component.caption;
+    if caption.has_rotation() {
+        caption.draw(
+            page,
+            (center - caption.width() / 2.0, frame.bottom() + 3.0),
+            MUTED,
+        );
+    } else {
+        page.text(
+            (center, frame.bottom() + COMPONENT_BASELINE),
+            &caption.text,
+            COMPONENT_FONT,
+            MUTED,
+            Align::Middle,
+        );
+    }
     let rail = rail + direction * (clearance + span);
     if !lead.name.is_empty() {
         page.line((center + direction * half, row), (rail, row), color, 1.05);
@@ -635,34 +1159,80 @@ fn draw_device(
 ) -> Result<()> {
     let (dw, dh) = block.size(scale);
     let center = x + block.horizontal_space(scale).0;
-    if !block.compact_caption {
-        page.text((center, y + 19.0), &block.heading, 14.0, INK, Align::Middle);
-        page.text((center, y + 32.0), &block.note, 9.0, MUTED, Align::Middle);
-        page.line((x + 10.0, y + 38.0), (x + dw - 10.0, y + 38.0), RULE, 0.5);
-    }
+    let caption = &block.note;
+    let caption_x = center - caption.width() / 2.0;
     let (w, h) = block.template.size;
+    let ((_, top, _, _), (above, below)) = block.margins(scale);
+    if !block.compact_caption {
+        let heading = &block.heading;
+        if heading.has_rotation() {
+            heading.draw(page, (center - heading.width() / 2.0, y + 3.0), INK);
+        } else {
+            page.text(
+                (center, y + 19.0),
+                &heading.text,
+                heading.font,
+                INK,
+                Align::Middle,
+            );
+        }
+        let title_extra = heading.height_beyond(19.0);
+        if caption.has_rotation() {
+            caption.draw(page, (caption_x, y + 25.0 + title_extra), MUTED);
+        } else {
+            page.text(
+                (center, y + 32.0 + title_extra),
+                &caption.text,
+                COMPONENT_FONT,
+                MUTED,
+                Align::Middle,
+            );
+        }
+        let separator = y + 38.0 + block.header_extra();
+        page.line((x + 10.0, separator), (x + dw - 10.0, separator), RULE, 0.5);
+    }
     let frame = Box2 {
         x: center - w * scale / 2.0,
-        y: y + block.insets.1,
+        y: y + top,
         w: w * scale,
         h: h * scale,
     };
     match &block.template.asset {
         Asset::Symbol(svg) => page.symbol(frame, scale, svg, false)?,
-        Asset::Photograph(photo) => page.photo(frame, photo),
+        Asset::Photograph(photo) => page.rotated_photo(frame, photo, block.template.rotation)?,
     }
     if block.compact_caption {
-        page.text(
-            (center, frame.bottom() + 6.0),
-            &block.heading,
-            COMPONENT_FONT,
-            MUTED,
-            Align::Middle,
-        );
+        if caption.has_rotation() {
+            caption.draw(page, (caption_x, frame.bottom() + below + 3.0), MUTED);
+        } else {
+            page.text(
+                (center, frame.bottom() + 6.0),
+                &caption.text,
+                COMPONENT_FONT,
+                MUTED,
+                Align::Middle,
+            );
+        }
     }
     let mut marks = Vec::new();
     for (side_index, (side, entries)) in SIDES.into_iter().zip(&block.groups).enumerate() {
         if entries.is_empty() {
+            continue;
+        }
+        if let Some(group) = &block.group_sides[side_index] {
+            let offset = match side {
+                Side::Top => above,
+                Side::Bottom => below,
+                _ => 0.0,
+            };
+            group.draw(page, frame, scale, offset, block.font_size, &plan.external)?;
+            marks.extend(entries.iter().map(|lead| {
+                let anchor = lead.anchor;
+                (
+                    anchor.pin.as_str(),
+                    (frame.x + anchor.x * scale, frame.y + anchor.y * scale),
+                )
+            }));
             continue;
         }
         let vertical = matches!(side, Side::Top | Side::Bottom);
@@ -672,7 +1242,11 @@ fn draw_device(
             lead_rows(
                 entries,
                 entries.iter().map(|lead| frame.y + lead.anchor.y * scale),
-                y + if block.compact_caption { 6.0 } else { 50.0 },
+                y + if block.compact_caption {
+                    6.0
+                } else {
+                    50.0 + block.header_extra()
+                },
                 y + dh - 10.0,
                 block.spacing,
                 block.font_size,
@@ -687,9 +1261,9 @@ fn draw_device(
                 let (first, step, _) = block.rails[usize::from(side == Side::Bottom)];
                 let offset = first + (count - index - 1) as f32 * step;
                 let row = if side == Side::Top {
-                    frame.y - offset
+                    frame.y - offset - above
                 } else {
-                    frame.bottom() + offset
+                    frame.bottom() + offset + below
                 };
                 (row, (start.0, row))
             } else {
@@ -888,8 +1462,13 @@ pub fn compose(plan: &Plan) -> Result<Vec<Page>> {
         page.line((32.0, 91.0), (810.0, 91.0), RULE, 0.65);
         page.text((32.0, 570.0), &plan.source, 9.0, MUTED, Align::Start);
         page.line((32.0, 550.0), (810.0, 550.0), RULE, 0.65);
-        let blocks = plan.devices.iter().filter(|(device, _)| device.sheet == sheet.id && device.inline_at.is_none())
-            .map(|(device, template)| Block::new(device, template, plan)).collect::<Result<Vec<_>>>()?;
+        let devices: Vec<_> = plan.devices.iter().enumerate()
+            .filter(|(i, (device, _))| device.sheet == sheet.id && device.inline_at.is_none() && !plan.grouped_devices.contains(i))
+            .map(|(_, entry)| entry).collect();
+        let adjusted = devices.iter().map(|(device, template)| drawing_template(device, template, plan))
+            .collect::<Result<Vec<_>>>()?;
+        let blocks = devices.into_iter().zip(&adjusted).map(|((device, template), adjusted)|
+            Block::new(device, adjusted.as_ref().unwrap_or(template), plan)).collect::<Result<Vec<_>>>()?;
         ensure!(!blocks.is_empty(), "图页 {} 缺少配件", sheet.id);
         let edge = if sheet.photo.is_some() { 394.0 } else { 810.0 };
         for (block, ((x, y), scale)) in blocks.iter().zip(layout(&blocks, (edge - 32.0, 430.0), &sheet.id)?) {
