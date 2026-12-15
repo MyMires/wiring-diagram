@@ -1,0 +1,63 @@
+{
+  "id": "串口转换器",
+  "version": 1,
+  "name": "串口转换器",
+  "min_scale": 0.66,
+  "fields": {
+    "name": "显示名称",
+    "reference": "位号",
+    "note": "图面备注"
+  },
+  "parameters": {
+    "left": {
+      "label": "左侧接口",
+      "choices": [
+        "USB",
+        "RS232",
+        "RS422",
+        "RS485",
+        "TTL"
+      ],
+      "default": "USB"
+    },
+    "right": {
+      "label": "右侧接口",
+      "choices": [
+        "USB",
+        "RS232",
+        "RS422",
+        "RS485",
+        "TTL"
+      ],
+      "default": "RS485"
+    }
+  },
+  "ports": [
+    {"id": "L-USB", "name": "USB", "kind": "connector"},
+    {"id": "L-RS232-TXD", "name": "TXD"},
+    {"id": "L-RS232-RXD", "name": "RXD"},
+    {"id": "L-RS232-GND", "name": "GND"},
+    {"id": "L-RS422-TX+", "name": "TX+"},
+    {"id": "L-RS422-TX-", "name": "TX-"},
+    {"id": "L-RS422-RX+", "name": "RX+"},
+    {"id": "L-RS422-RX-", "name": "RX-"},
+    {"id": "L-RS485-A", "name": "A"},
+    {"id": "L-RS485-B", "name": "B"},
+    {"id": "L-TTL-TXD", "name": "TXD"},
+    {"id": "L-TTL-RXD", "name": "RXD"},
+    {"id": "L-TTL-GND", "name": "GND"},
+    {"id": "R-USB", "name": "USB", "kind": "connector"},
+    {"id": "R-RS232-TXD", "name": "TXD"},
+    {"id": "R-RS232-RXD", "name": "RXD"},
+    {"id": "R-RS232-GND", "name": "GND"},
+    {"id": "R-RS422-TX+", "name": "TX+"},
+    {"id": "R-RS422-TX-", "name": "TX-"},
+    {"id": "R-RS422-RX+", "name": "RX+"},
+    {"id": "R-RS422-RX-", "name": "RX-"},
+    {"id": "R-RS485-A", "name": "A"},
+    {"id": "R-RS485-B", "name": "B"},
+    {"id": "R-TTL-TXD", "name": "TXD"},
+    {"id": "R-TTL-RXD", "name": "RXD"},
+    {"id": "R-TTL-GND", "name": "GND"}
+  ]
+}

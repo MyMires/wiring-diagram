@@ -324,49 +324,83 @@ pub fn load_with_layout(
         );
     }
     for (name, spec) in specs.into_iter().flatten() {
-        let default = spec["default"]
-            .as_i64()
-            .context("模板参数的默认值应为整数")?;
-        let min = spec["min"].as_i64().context("模板参数的最小值应为整数")?;
-        let max = spec["max"].as_i64().context("模板参数的最大值应为整数")?;
+        let default = &spec["default"];
         let value = parameters
             .and_then(|parameters| parameters.get(name))
-            .map_or(Some(default), Value::as_i64);
-        let value = value
-            .filter(|value| (min..=max).contains(value))
-            .with_context(|| format!("{identity} 的 {name} 应为 {min}–{max} 的整数"))?;
+            .unwrap_or(default);
+        if let Some(choices) = spec.get("choices") {
+            let choices = choices.as_array().context("参数可选值应为数组")?;
+            ensure!(
+                [default, value]
+                    .into_iter()
+                    .all(|value| value.is_string() && choices.contains(value)),
+                "{identity} 的 {name} 应为以下选项之一：{}",
+                spec["choices"]
+            );
+        } else {
+            let min = spec["min"].as_i64().context("模板参数的最小值应为整数")?;
+            let max = spec["max"].as_i64().context("模板参数的最大值应为整数")?;
+            ensure!(default.is_i64(), "模板参数的默认值应为整数");
+            ensure!(
+                value
+                    .as_i64()
+                    .is_some_and(|value| (min..=max).contains(&value)),
+                "{identity} 的 {name} 应为 {min}–{max} 的整数"
+            );
+        }
         variant |= value != default;
-        counts.insert(name.clone(), value);
+        counts.insert(name.clone(), value.clone());
     }
 
-    let parameterized = specs.is_some();
     let symbol = folder.join("symbol.svg");
     let layout_path = folder.join("channel-layout.json");
     let photo = folder.join("photo.json");
-    let views: Vec<_> = [("symbol", &symbol), ("photo", &photo)]
-        .into_iter()
-        .filter_map(|(name, path)| LIBRARY.get_file(path).is_some().then_some(name))
-        .collect();
+    let layout = if specs.is_some() && LIBRARY.get_file(&layout_path).is_some() {
+        Some(read(&layout_path)?)
+    } else {
+        None
+    };
+    if let Some(names) = layout
+        .as_ref()
+        .and_then(|layout| layout.get("distinct_parameters"))
+    {
+        let mut selected = HashSet::new();
+        for name in names.as_array().context("互异参数应为数组")? {
+            let name = name.as_str().context("互异参数名应为文本")?;
+            let value = counts
+                .get(name)
+                .with_context(|| format!("模板缺少参数 {name}"))?;
+            ensure!(
+                selected.insert(value.to_string()),
+                "{identity} 的参数 {} 必须互不相同",
+                names
+            );
+        }
+    }
+    let has_symbol = LIBRARY.get_file(&symbol).is_some();
+    let has_sections = layout
+        .as_ref()
+        .is_some_and(|layout| layout["sections"].is_object());
+    let layout_symbol = !has_symbol && has_sections;
+    let views: Vec<_> = [
+        ("symbol", has_symbol || layout_symbol),
+        ("photo", LIBRARY.get_file(&photo).is_some()),
+    ]
+    .into_iter()
+    .filter_map(|(name, available)| available.then_some(name))
+    .collect();
     let view = view
         .or_else(|| views.first().copied())
         .with_context(|| format!("配件缺少图面模板 {identity}"))?;
     ensure!(views.contains(&view), "配件 {identity} 不支持图面 {view:?}");
     public["views"] = json!(views);
-    let layout = if parameterized && LIBRARY.get_file(&layout_path).is_some() {
-        Some(read(layout_path.clone())?)
-    } else {
-        None
-    };
-    let adjustable_pins = view == "symbol"
-        && layout
-            .as_ref()
-            .is_some_and(|layout| layout["sections"].is_object());
-    let generated = !clearances.is_empty()
+    let adjustable_pins = view == "symbol" && has_sections;
+    let requested_layout = !clearances.is_empty()
         || sizing.is_some_and(|sizing| {
             sizing.width.is_some() || sizing.height.is_some() || !sizing.pin_spacing.is_empty()
         });
     ensure!(
-        !generated || adjustable_pins,
+        !requested_layout || adjustable_pins,
         "{identity} 当前图面不支持调整符号尺寸或管脚间距"
     );
     if let Some(sizing) = sizing {
@@ -412,19 +446,21 @@ pub fn load_with_layout(
         });
     }
 
-    let mut root = Element::parse(file(symbol)?)?;
-    if variant || generated {
+    let generated = layout_symbol || requested_layout;
+    let mut root = if generated || variant {
         let layout = match layout {
             Some(value) => value,
             None => read(layout_path)?,
         };
-        root = if generated {
+        public["model"] = json!(format_parameters(string(&layout, "model")?, &counts));
+        if generated {
             channel_symbol(&layout, &counts, sizing, clearances)?
         } else {
-            configure(root, &mut ports, &layout, &counts)?
-        };
-        public["model"] = json!(format_counts(string(&layout, "model")?, &counts));
-    }
+            configure(Element::parse(file(symbol)?)?, &mut ports, &layout, &counts)?
+        }
+    } else {
+        Element::parse(file(symbol)?)?
+    };
     let size = symbol_size(&root)?;
     let mut leads = HashSet::new();
     walk(&mut root, &mut |element| {
@@ -499,11 +535,12 @@ pub fn load_with_layout(
         }
         if element.name == "text" {
             let label = element.get_text().unwrap_or_default();
+            let port = ports.get(label.trim());
             let role = element
                 .attributes
                 .get("data-text-role")
                 .map(String::as_str)
-                .or_else(|| ports.contains_key(label.trim()).then_some("terminal"));
+                .or_else(|| port.is_some().then_some("terminal"));
             if let Some(role) = role {
                 let fill = match role {
                     "terminal" | "interface" => color,
@@ -513,6 +550,9 @@ pub fn load_with_layout(
                     _ => bail!("{identity} 的文字角色无效 {role}"),
                 };
                 element.attributes.insert("fill".into(), fill.into());
+            }
+            if let Some(port) = port.filter(|_| layout_symbol) {
+                set_text(element, string(port, "name")?.to_owned());
             }
         }
         Ok(())
@@ -591,26 +631,29 @@ fn set_text(element: &mut Element, label: String) {
     element.children = vec![XMLNode::Text(label)];
 }
 
-fn format_counts(pattern: &str, counts: &HashMap<String, i64>) -> String {
-    counts
+fn format_parameters(pattern: &str, parameters: &HashMap<String, Value>) -> String {
+    parameters
         .iter()
         .fold(pattern.to_owned(), |text, (key, value)| {
-            text.replace(&format!("{{{key}}}"), &value.to_string())
+            let label = value
+                .as_str()
+                .map_or_else(|| value.to_string(), str::to_owned);
+            text.replace(&format!("{{{key}}}"), &label)
         })
 }
 
-fn count(counts: &HashMap<String, i64>, name: &str) -> Result<i64> {
+fn count(counts: &HashMap<String, Value>, name: &str) -> Result<i64> {
     counts
         .get(name)
-        .copied()
-        .with_context(|| format!("模板缺少参数 {name}"))
+        .and_then(Value::as_i64)
+        .with_context(|| format!("模板缺少整数参数 {name}"))
 }
 
 fn configure(
     mut root: Element,
     ports: &mut HashMap<String, Value>,
     layout: &Value,
-    counts: &HashMap<String, i64>,
+    counts: &HashMap<String, Value>,
 ) -> Result<Element> {
     if layout["repeat_switches"] == true {
         let (w, h) = symbol_size(&root)?;
@@ -652,7 +695,7 @@ fn configure(
             .map(|(name, pattern)| {
                 Ok((
                     name.clone(),
-                    format_counts(pattern.as_str().context("参数文字应为文本")?, counts),
+                    format_parameters(pattern.as_str().context("参数文字应为文本")?, counts),
                 ))
             })
             .collect::<Result<_>>()?;
@@ -769,7 +812,7 @@ fn repeat_relay(
 
 fn channel_symbol(
     layout: &Value,
-    counts: &HashMap<String, i64>,
+    counts: &HashMap<String, Value>,
     sizing: Option<&SymbolLayout>,
     clearances: &[PinClearance<'_>],
 ) -> Result<Element> {
@@ -787,6 +830,19 @@ fn channel_symbol(
         let left = side == "left";
         let mut y = first_y;
         for section in sections.as_array().context("端子分组应为数组")? {
+            if let Some(when) = section.get("when") {
+                let when = when.as_object().context("端子分组条件应为对象")?;
+                ensure!(
+                    when.keys().all(|name| counts.contains_key(name)),
+                    "端子分组引用了未定义的参数"
+                );
+                if !when
+                    .iter()
+                    .all(|(name, value)| counts.get(name) == Some(value))
+                {
+                    continue;
+                }
+            }
             let labels = array(section, "pins")?
                 .iter()
                 .map(|pin| pin.as_str().context("端子应为文本"))
@@ -922,4 +978,49 @@ fn channel_symbol(
     }
     svg.push_str("</svg>");
     Ok(Element::parse(svg.as_bytes())?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn serial_converter_selects_only_the_requested_ports() -> Result<()> {
+        let interfaces: [(&str, &[&str]); 5] = [
+            ("USB", &[""]),
+            ("RS232", &["-TXD", "-RXD", "-GND"]),
+            ("RS422", &["-TX+", "-TX-", "-RX+", "-RX-"]),
+            ("RS485", &["-A", "-B"]),
+            ("TTL", &["-TXD", "-RXD", "-GND"]),
+        ];
+        for (left, left_pins) in interfaces {
+            for (right, right_pins) in interfaces {
+                let parameters = json!({"left": left, "right": right});
+                let result = load("串口转换器@1", None, Some(&parameters), "#1C5C94");
+                if left == right {
+                    assert!(result.is_err(), "{left} / {right}");
+                    continue;
+                }
+                let template = result?;
+                assert_eq!(template.public["model"], format!("{left} 转 {right}"));
+                for (side, prefix, interface, pins) in [
+                    (Side::Left, "L", left, left_pins),
+                    (Side::Right, "R", right, right_pins),
+                ] {
+                    let actual: Vec<_> = template
+                        .anchors
+                        .iter()
+                        .filter(|anchor| anchor.side == side)
+                        .map(|anchor| anchor.pin.as_str())
+                        .collect();
+                    let expected: Vec<_> = pins
+                        .iter()
+                        .map(|pin| format!("{prefix}-{interface}{pin}"))
+                        .collect();
+                    assert_eq!(actual, expected, "{left} / {right}");
+                }
+            }
+        }
+        Ok(())
+    }
 }

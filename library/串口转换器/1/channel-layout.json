@@ -1,0 +1,23 @@
+{
+  "model": "{left} 转 {right}",
+  "width": 114,
+  "pitch": 12,
+  "first_y": 10,
+  "distinct_parameters": ["left", "right"],
+  "sections": {
+    "left": [
+      {"when": {"left": "USB"}, "pins": ["L-USB"]},
+      {"when": {"left": "RS232"}, "pins": ["L-RS232-TXD", "L-RS232-RXD", "L-RS232-GND"]},
+      {"when": {"left": "RS422"}, "pins": ["L-RS422-TX+", "L-RS422-TX-", "L-RS422-RX+", "L-RS422-RX-"]},
+      {"when": {"left": "RS485"}, "pins": ["L-RS485-A", "L-RS485-B"]},
+      {"when": {"left": "TTL"}, "pins": ["L-TTL-TXD", "L-TTL-RXD", "L-TTL-GND"]}
+    ],
+    "right": [
+      {"when": {"right": "USB"}, "pins": ["R-USB"]},
+      {"when": {"right": "RS232"}, "pins": ["R-RS232-TXD", "R-RS232-RXD", "R-RS232-GND"]},
+      {"when": {"right": "RS422"}, "pins": ["R-RS422-TX+", "R-RS422-TX-", "R-RS422-RX+", "R-RS422-RX-"]},
+      {"when": {"right": "RS485"}, "pins": ["R-RS485-A", "R-RS485-B"]},
+      {"when": {"right": "TTL"}, "pins": ["R-TTL-TXD", "R-TTL-RXD", "R-TTL-GND"]}
+    ]
+  }
+}

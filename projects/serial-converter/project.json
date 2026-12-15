@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "title": "串口转换器接口配置示例",
+  "sheets": [
+    {"id": "P01", "title": "三种串口转换示例"}
+  ],
+  "instances": [
+    {"id": "usb_ttl", "reference": "TFC1", "template": "串口转换器@1", "sheet": "P01", "parameters": {"left": "USB", "right": "TTL"}},
+    {"id": "rs232_rs485", "reference": "TFC2", "template": "串口转换器@1", "sheet": "P01", "parameters": {"left": "RS232", "right": "RS485"}},
+    {"id": "rs422_rs485", "reference": "TFC3", "template": "串口转换器@1", "sheet": "P01", "parameters": {"left": "RS422", "right": "RS485"}}
+  ],
+  "nets": [
+    {"name": "PC1-USB", "members": ["usb_ttl.L-USB"], "external": true},
+    {"name": "TFC1-TXD", "members": ["usb_ttl.R-TTL-TXD"], "external": true},
+    {"name": "MCU1-TXD", "members": ["usb_ttl.R-TTL-RXD"], "external": true},
+    {"name": "PC2-TXD", "members": ["rs232_rs485.L-RS232-RXD"], "external": true},
+    {"name": "RS485-A", "members": ["rs232_rs485.R-RS485-A", "rs422_rs485.R-RS485-A"]},
+    {"name": "RS485-B", "members": ["rs232_rs485.R-RS485-B", "rs422_rs485.R-RS485-B"]},
+    {"name": "TFC3-TX+", "members": ["rs422_rs485.L-RS422-TX+"], "external": true},
+    {"name": "TFC3-TX-", "members": ["rs422_rs485.L-RS422-TX-"], "external": true}
+  ]
+}

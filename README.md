@@ -12,22 +12,22 @@ python wiring.py --version
 python wiring.py part
 python wiring.py part 继电器板-1BXRR16
 python wiring.py part 继电器板-1BXRR16@1
-python wiring.py validate projects/lamp/project.json
-python wiring.py render projects/lamp/project.json projects/lamp/wiring.svg
-python wiring.py render projects/lamp/project.json projects/lamp/wiring.pdf
+python wiring.py validate projects/serial-converter/project.json
+python wiring.py render projects/serial-converter/project.json projects/serial-converter/wiring.svg
+python wiring.py render projects/serial-converter/project.json projects/serial-converter/wiring.pdf
 ```
 
 ## Windows 单文件版
 
 从发行页下载 `wiring.exe`，放到工程目录里即可运行，适用于 Windows 10 和 11 x64。原生版内置出图引擎、中文字体和构建时的器件库。工程 JSON 与它引用的实物照片随工程目录保存。[下载 wiring.exe](https://github.com/MyMires/wiring-diagram/releases/latest/download/wiring.exe)
 
-以下命令在仓库根目录和 EXE 同目录时可直接运行。
+将包含 `串口转换器@1` 的 `wiring.exe` 放在仓库根目录并运行以下命令。可用 `part` 查看 EXE 内置的模板，按下方命令从当前源码构建。
 
 ```powershell
 .\wiring.exe --version
 .\wiring.exe part
-.\wiring.exe validate .\projects\lamp\project.json
-.\wiring.exe render .\projects\lamp\project.json .\wiring.svg
+.\wiring.exe validate .\projects\serial-converter\project.json
+.\wiring.exe render .\projects\serial-converter\project.json .\wiring.svg
 ```
 
 修改器件库后可以重建单文件。以下命令适用于装有 Rust 和 MinGW-w64 的 Linux 构建机。产物位于 `native/target/x86_64-pc-windows-gnu/release/wiring.exe`。第三方许可声明随发行下载，也可通过 `wiring.exe --licenses` 查看。
@@ -51,11 +51,11 @@ CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUSTFLAGS="-C target-feature=+crt-static" \
 
 ## 示例工程
 
-`library/` 存可复用的器件模板，`projects/` 存接线工程和生成图。模板目录使用中文名称，保留实际型号和接口缩写。模板目录名与 `part.json` 的 `id` 一致，工程可用 `"template": "气阀控制"` 选最高数字版本，或用 `"template": "气阀控制@1"` 固定第 1 版。实例的 `name` 可单独设置显示名称。旧工程中的英文模板标识仍可解析。
+`library/` 存可复用的器件模板，`projects/` 存接线工程和生成图。模板目录使用中文名称，保留实际型号和接口缩写。模板目录名与 `part.json` 的 `id` 一致，工程可用 `"template": "气阀控制"` 选最高数字版本，或用 `"template": "气阀控制@1"` 固定第 1 版。实例的 `name` 可单独设置显示名称。仍在库中且设有兼容映射的模板，可用旧标识加载。
 
-[`projects/lamp`](projects/lamp/) 包含灯板通信接线摘录和可重新出图的工程。`part` 命令返回可编辑文本字段、端子定义和支持的图面。实例通过 `view` 选择 `symbol` 或 `photo`，两种图面共用端子 ID。SVG 符号和实物照片的相对坐标均在模板内部，网络引线起于所选图面的端子锚点。样例中的 `X1` 使用实物模板，照片上标记已接线的 `A`、`B`。
+串口转换器示例使用同一个 `串口转换器@1` 模板，通过 `parameters.left` 和 `parameters.right` 选择接口。图上的设备位号为 `TFC1`、`TFC2`、`TFC3`，小字分别显示「USB 转 TTL」「RS232 转 RS485」「RS422 转 RS485」。[工程 JSON](projects/serial-converter/project.json) · [SVG 预览](projects/serial-converter/wiring.svg) · [模块文档](library/串口转换器/1/README.md)
 
-在 `sheets` 声明图页，并给同页配件填写相同的 `instances[].sheet`。生成器根据模块、标题和网名的尺寸紧凑排版。比如 [`project-one-page.json`](projects/lamp/project-one-page.json) 将继电器板和转接器放在同一页，自动生成 [`wiring-one-page.svg`](projects/lamp/wiring-one-page.svg)。
+`part` 返回可编辑字段、端子和支持的图面。带实物照片的模板可用 `view: "photo"`，符号和照片共用端子 ID。灯板通信接线的旧图可作为实物视图示例查看。[灯板单页 SVG](projects/lamp/wiring-one-page.svg)
 
 [`projects/zhongsheng-voltage`](projects/zhongsheng-voltage/) 是 16 入 16 出继电器板和 8 通道电压采集模块的单页接线。网络可使用中文原名。若参考图只给出本工程内的一个端子及外部网名，在该网络设置 `"external": true`，并保留本工程已知的端子。
 
@@ -75,12 +75,7 @@ CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUSTFLAGS="-C target-feature=+crt-static" \
 
 在工程 JSON 顶层填写 `colors`。`internal` 控制模块内导线、端点、端子文字和照片接点标记，`external` 控制外部引线和网名。两项都接受 `#RRGGBB`，也都可以单独省略。缺省项使用蓝色 `#1C5C94`，省略整个 `colors` 时两类线路均用该蓝色。接头和普通端子使用同一内部颜色。
 
-[四模块工程](projects/four-modules/project.json) 只指定 `"colors": {"external": "#9A4A16"}`，因此模块内部用默认蓝色，外部用自定义深橙色。气阀控制、UUT 电源、USB 转 TTL 和行程开关实例都指向 `P01`，由工具自动排在同一张 A4 上。[查看生成的 SVG](projects/four-modules/wiring.svg)
-
-```sh
-python wiring.py validate projects/four-modules/project.json
-python wiring.py render projects/four-modules/project.json projects/four-modules/wiring.svg
-```
+四模块旧图展示了仅设置外部配色的效果。图中模块内部使用默认蓝色，外部引线和网名使用深橙色 `#9A4A16`。[查看生成的 SVG](projects/four-modules/wiring.svg)
 
 ## 测试接线 Skill
 

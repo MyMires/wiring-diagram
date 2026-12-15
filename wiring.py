@@ -142,6 +142,11 @@ def channel_symbol(layout, counts, sizing=None, clearances=()):
     for side, sections in layout["sections"].items():
         y = first_y
         for section in sections:
+            when = section.get("when", {})
+            require(isinstance(when, dict) and when.keys() <= counts.keys(),
+                    "端子分组条件应为由已定义参数名组成的对象")
+            if not all(counts[name] == value for name, value in when.items()):
+                continue
             groups = [section["pins"]]
             if "parameter" in section:
                 count = counts[section["parameter"]]
@@ -307,7 +312,7 @@ def label_symbol(symbol, formats, parameters):
     return ET.tostring(root, encoding="utf-8")
 
 
-def style_symbol(root, ports, pin_artwork, identity, internal_color):
+def style_symbol(root, ports, pin_artwork, identity, internal_color, *, port_names=False):
     for node in pin_artwork:
         node.set("stroke", internal_color)
     circuit_paint = {"wire": "stroke", "junction": "fill"}
@@ -318,8 +323,11 @@ def style_symbol(root, ports, pin_artwork, identity, internal_color):
     palette = {**SYMBOL_TEXT_COLORS, "terminal": internal_color, "interface": internal_color}
     for node in root.iter(f"{{{SVG_NAMESPACE}}}text"):
         role = node.get("data-text-role")
-        if role is None and (node.text or "").strip() in ports:
+        port = ports.get((node.text or "").strip())
+        if role is None and port is not None:
             role = "terminal"
+        if port_names and port is not None:
+            node.text = port["name"]
         if role is None:
             continue
         require(role in palette, f"{identity} 的文字角色无效 {role!r}")
@@ -353,8 +361,14 @@ def load_template(identity, view=None, parameters=None, *, internal_color=DEFAUL
     counts = {key: parameters.get(key, spec["default"]) for key, spec in specs.items()}
     for key, value in counts.items():
         spec = specs[key]
-        require(type(value) is int and spec["min"] <= value <= spec["max"],
-                f"{identity} 的 {key} 应为 {spec['min']}–{spec['max']} 的整数")
+        if "choices" in spec:
+            choices = spec["choices"]
+            require(isinstance(choices, list)
+                    and all(isinstance(item, str) and item in choices for item in (spec["default"], value)),
+                    f"{identity} 的 {key} 应为以下选项之一：{choices}")
+        else:
+            require(type(spec["default"]) is int and type(value) is int and spec["min"] <= value <= spec["max"],
+                    f"{identity} 的 {key} 应为 {spec['min']}–{spec['max']} 的整数")
     variant = any(value != specs[key]["default"] for key, value in counts.items())
     require(sizing is None or (isinstance(sizing, dict)
             and sizing.keys() <= {"width", "height", "pin_spacing"}), "layout 应为尺寸和管脚间距对象")
@@ -365,13 +379,22 @@ def load_template(identity, view=None, parameters=None, *, internal_color=DEFAUL
         require(type(value) in (int, float) and 0 < value <= 10000, "layout 尺寸和间距应为 0 到 10000 的正数")
     symbol = folder / "symbol.svg"
     photo = folder / "photo.json"
-    public["views"] = [name for name, path in (("symbol", symbol), ("photo", photo)) if path.is_file()]
+    layout_path = folder / "channel-layout.json"
+    layout = read_json(layout_path) if specs and layout_path.is_file() else {}
+    distinct = layout.get("distinct_parameters", [])
+    require(isinstance(distinct, list) and all(isinstance(name, str) and name in counts for name in distinct),
+            "互异参数应为已定义的参数名数组")
+    require(len({counts[name] for name in distinct}) == len(distinct),
+            f"{identity} 的参数 {distinct} 必须互不相同")
+    has_sections = isinstance(layout.get("sections"), dict)
+    layout_symbol = not symbol.is_file() and has_sections
+    public["views"] = [name for name, available in (
+        ("symbol", symbol.is_file() or layout_symbol), ("photo", photo.is_file())
+    ) if available]
     require(public["views"], f"配件缺少图面模板 {identity}")
     view = public["views"][0] if view is None else view
     require(view in public["views"], f"配件 {identity} 不支持图面 {view!r}")
-    layout_path = folder / "channel-layout.json"
-    layout = read_json(layout_path) if specs and layout_path.is_file() else {}
-    adjustable = view == "symbol" and isinstance(layout.get("sections"), dict)
+    adjustable = view == "symbol" and has_sections
     require(not (sizing or clearances) or adjustable, f"{identity} 当前图面不支持调整符号尺寸或管脚间距")
     if view == "photo":
         require(not variant, f"{identity} 的实物图面不支持重排通道数")
@@ -389,7 +412,7 @@ def load_template(identity, view=None, parameters=None, *, internal_color=DEFAUL
         require(anchors.keys() == ports.keys(), f"实物模板端子与锚点不一致 {identity}")
         return Template(public, asset, (width, height), anchors, view)
 
-    generated = bool(sizing or clearances)
+    generated = layout_symbol or bool(sizing or clearances)
     if generated:
         root = ET.fromstring(channel_symbol(layout, counts, sizing, clearances))
     elif variant:
@@ -433,7 +456,7 @@ def load_template(identity, view=None, parameters=None, *, internal_color=DEFAUL
         require(anchors.keys() == ports.keys(), f"模板端子与锚点不一致 {identity}")
     if generated:
         public["model"] = layout["model"].format(**counts)
-    return Template(public, style_symbol(root, ports, pin_artwork, identity, internal_color),
+    return Template(public, style_symbol(root, ports, pin_artwork, identity, internal_color, port_names=layout_symbol),
                     (width, height), anchors, view, adjustable)
 
 
