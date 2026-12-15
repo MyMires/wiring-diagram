@@ -7,7 +7,7 @@
     {"id": "P01", "title": "第 1、2 通道反馈滤波接线"}
   ],
   "instances": [
-    {"id": "meter", "template": "中盛8通道电压采集模块@1", "reference": "M1", "sheet": "P01", "parameters": {"channels": 2}},
+    {"id": "meter", "template": "中盛电压采集模块@1", "reference": "M1", "sheet": "P01", "parameters": {"channels": 2}},
     {"id": "r1", "template": "电阻@1", "reference": "R1", "sheet": "P01", "note": "10 kΩ"},
     {"id": "r2", "template": "电阻@1", "reference": "R2", "sheet": "P01", "note": "10 kΩ"},
     {"id": "c1", "template": "电容@1", "reference": "C1", "sheet": "P01", "note": "100 nF"}

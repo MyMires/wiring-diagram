@@ -25,8 +25,10 @@ LEGACY_TEMPLATE_IDS = {
     "rs485-rs232": "串口转接器-RS485转RS232",
     "switching-power-supply": "开关电源",
     "usb-ttl": "USB转TTL模块",
-    "zhongsheng-relay-16in16out": "中盛16入16出继电器模块",
-    "zhongsheng-voltage-8ch": "中盛8通道电压采集模块",
+    "zhongsheng-relay-16in16out": "中盛继电器模块",
+    "zhongsheng-voltage-8ch": "中盛电压采集模块",
+    "中盛8通道电压采集模块": "中盛电压采集模块",
+    "中盛16入16出继电器模块": "中盛继电器模块",
 }
 TOKEN = re.compile(r"[a-zA-Z0-9_-]+\Z")
 TEMPLATE_TOKEN = re.compile(r"[\w-]+\Z")
@@ -514,7 +516,7 @@ def project_data(path):
     legacy_endpoints = {
         f"{ident}.{old}": f"{ident}.{new}"
         for ident, template in templates.items()
-        if template.public["id"] == "中盛16入16出继电器模块"
+        if template.public["id"] == "中盛继电器模块"
         for old, new in (("V+", "DC+"), ("V-", "DC-"))
         if new in template.anchors and old not in template.anchors
     }

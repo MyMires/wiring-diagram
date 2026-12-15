@@ -299,7 +299,7 @@ pub fn load(path: &Path) -> Result<Plan> {
         for anchor in &template.anchors {
             let key = format!("{}.{}", device.id, anchor.pin);
             let name = format!("{}.{}", device.reference, anchor.pin);
-            if template.public["id"] == "中盛16入16出继电器模块" {
+            if template.public["id"] == "中盛继电器模块" {
                 for (earlier, current) in [("V+", "DC+"), ("V-", "DC-")] {
                     if anchor.pin == current
                         && !template.anchors.iter().any(|anchor| anchor.pin == earlier)

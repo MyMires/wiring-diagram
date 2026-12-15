@@ -14,15 +14,17 @@ use xmltree::{Element, XMLNode};
 
 static LIBRARY: Dir = include_dir!("$CARGO_MANIFEST_DIR/../library");
 
-const LEGACY_NAMES: [(&str, &str); 8] = [
+const LEGACY_NAMES: [(&str, &str); 10] = [
     ("1bxrr16", "继电器板-1BXRR16"),
     ("air-valve-control", "气阀控制"),
     ("limit-switch", "行程开关"),
     ("rs485-rs232", "串口转接器-RS485转RS232"),
     ("switching-power-supply", "开关电源"),
     ("usb-ttl", "USB转TTL模块"),
-    ("zhongsheng-relay-16in16out", "中盛16入16出继电器模块"),
-    ("zhongsheng-voltage-8ch", "中盛8通道电压采集模块"),
+    ("zhongsheng-relay-16in16out", "中盛继电器模块"),
+    ("zhongsheng-voltage-8ch", "中盛电压采集模块"),
+    ("中盛8通道电压采集模块", "中盛电压采集模块"),
+    ("中盛16入16出继电器模块", "中盛继电器模块"),
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
