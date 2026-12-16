@@ -10,8 +10,8 @@
 python -m pip install -r requirements.txt
 python wiring.py --version
 python wiring.py part
-python wiring.py part 继电器板-1BXRR16
-python wiring.py part 继电器板-1BXRR16@1
+python wiring.py part 串口转换器
+python wiring.py part 串口转换器@1 --parameters '{"left":"USB","right":"TTL"}'
 python wiring.py validate projects/serial-converter/project.json
 python wiring.py render projects/serial-converter/project.json projects/serial-converter/wiring.svg
 python wiring.py render projects/serial-converter/project.json projects/serial-converter/wiring.pdf
@@ -49,21 +49,24 @@ CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUSTFLAGS="-C target-feature=+crt-static" \
 
 用 `part` 查询当前可用模板。每个版本的 `library/型号/版本/README.md` 介绍用途、接线端子、配置方法和使用限制，附工程实例示例。新增模板或改变接口、参数和视图时，同步更新对应版本的说明。[器件文档约定](skills/test-wiring/references/templates.md#维护器件文档)
 
+按钮、电阻、电容和二极管可在同一类模板中配置触点或符号类型。常开与常闭用 `contact` 选择，有无极性用 `polarized` 选择，功率电阻和 LED 用各自的 `kind` 选择。网表使用所选配置的端子。[按钮](library/按钮/1/README.md) · [电阻](library/电阻/1/README.md) · [电容](library/电容/1/README.md) · [二极管](library/二极管/1/README.md)
+
 ## 示例工程
 
 `library/` 存可复用的器件模板，`projects/` 存接线工程和生成图。模板目录使用中文名称，保留实际型号和接口缩写。模板目录名与 `part.json` 的 `id` 一致，工程可用 `"template": "气阀控制"` 选最高数字版本，或用 `"template": "气阀控制@1"` 固定第 1 版。实例的 `name` 可单独设置显示名称。仍在库中且设有兼容映射的模板，可用旧标识加载。
 
 串口转换器示例使用同一个 `串口转换器@1` 模板，通过 `parameters.left` 和 `parameters.right` 选择接口。图上的设备位号为 `TFC1`、`TFC2`、`TFC3`，小字分别显示「USB 转 TTL」「RS232 转 RS485」「RS422 转 RS485」。[工程 JSON](projects/serial-converter/project.json) · [SVG 预览](projects/serial-converter/wiring.svg) · [模块文档](library/串口转换器/1/README.md)
 
-`part` 返回可编辑字段、端子和支持的图面。带实物照片的模板可用 `view: "photo"`，符号和照片共用端子 ID。灯板通信接线的旧图可作为实物视图示例查看。[灯板单页 SVG](projects/lamp/wiring-one-page.svg)
+`part` 返回可编辑字段、端子和支持的图面。带实物照片的模板可用 `view: "photo"`，符号和照片共用端子 ID。灯板、旧 USB 转 TTL 和四模块工程引用了已退役的实物模板，作为历史示例保存，可查看已有图纸。[灯板单页 SVG](projects/lamp/wiring-one-page.svg) · [USB 转 TTL 旧图](projects/usb-ttl/wiring.svg) · [四模块旧图](projects/four-modules/wiring.svg)
 
 [`projects/zhongsheng-voltage`](projects/zhongsheng-voltage/) 是 16 入 16 出继电器板和 8 通道电压采集模块的单页接线。网络可使用中文原名。若参考图只给出本工程内的一个端子及外部网名，在该网络设置 `"external": true`，并保留本工程已知的端子。
 
+- 中盛继电器的输入、输出通道数和图面小字共用一组参数。零通道对应的端子和字样会省略。[六种配置工程](projects/zhongsheng-voltage/project-relay-variants.json) · [纯输入与纯输出](projects/zhongsheng-voltage/wiring-relay-variants-p01.svg) · [混合配置](projects/zhongsheng-voltage/wiring-relay-variants-p02.svg)
 - 中盛参数化工程展示站号和通道数设置。[工程](projects/zhongsheng-voltage/project-channels.json) · [接线图](projects/zhongsheng-voltage/wiring-channels.svg) · [继电器用法](library/中盛继电器模块/1/README.md) · [采集模块用法](library/中盛电压采集模块/1/README.md)
 - 中盛继电器串联示例将 100 Ω 和 1 kΩ 电阻画在模块两侧的端子引线上。[工程](projects/zhongsheng-voltage/project-inline.json) · [接线图](projects/zhongsheng-voltage/wiring-inline.svg)
 - 多配件示例在同一页展示开关电源、中盛继电器、电压采集模块、串联电阻和独立电容。[工程](projects/zhongsheng-voltage/project-multi-part.json) · [接线图](projects/zhongsheng-voltage/wiring-multi-part.svg)
 - 反馈滤波示例从电压采集模块的 1、2 通道直出，自动拉开管脚行距，并在两根正端引线之间竖画跨接电容。[工程](projects/zhongsheng-voltage/project-feedback-filter.json) · [接线图](projects/zhongsheng-voltage/wiring-feedback-filter.svg)
-- 行程开关与中间继电器工程展示重复开关和多组转换触点。[S2、S3 串接工程](projects/limit-switch/project.json) · [四组触点工程](projects/中间继电器/project.json) · [四组触点接线图](projects/中间继电器/wiring.svg)
+- 行程开关与中间继电器工程展示重复开关和多组转换触点。中间继电器可用 `has_nc` 选择转换触点或常开触点。[S2、S3 串接工程](projects/limit-switch/project.json) · [四组触点工程](projects/中间继电器/project.json) · [四组触点接线图](projects/中间继电器/wiring.svg) · [中间继电器配置](library/中间继电器/1/README.md)
 - 气阀控制和治具供电工程展示组合线路及其可配置的开关位号。[气阀控制工程](projects/air-valve-control/project.json) · [治具供电工程](projects/治具供电/project.json) · [治具供电接线图](projects/治具供电/wiring.svg)
 - 常用电路元件工程展示独立符号及串画到继电器引线上的功率电阻。在元件实例填写 `inline_at` 选择组合端子，接线仍由 `nets` 定义。[工程](projects/常用电路元件/project.json) · [继电器与功率电阻接线](projects/常用电路元件/wiring-p01.svg) · [元件符号一览](projects/常用电路元件/wiring-p02.svg) · [组合绘制规则](skills/test-wiring/references/projects.md#独立或组合绘制)
 

@@ -6,7 +6,7 @@
   "fields": {
     "name": "显示名称",
     "reference": "位号",
-    "note": "型号或规格"
+    "note": "型号、颜色或规格"
   },
   "ports": [
     {
@@ -18,5 +18,20 @@
       "name": "阴极"
     }
   ],
-  "min_scale": 0.8
+  "min_scale": 0.8,
+  "parameters": {
+    "kind": {
+      "label": "二极管类型",
+      "choices": [
+        "standard",
+        "led"
+      ],
+      "default": "standard"
+    }
+  },
+  "legacy_defaults": {
+    "发光二极管": {
+      "kind": "led"
+    }
+  }
 }

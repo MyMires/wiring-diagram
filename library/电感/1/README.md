@@ -10,4 +10,8 @@
 {"id":"inductor","reference":"L1","template":"电感@1","sheet":"P01","note":"10 μH / 2 A"}
 ```
 
+## 图面文字
+
+上例的图面标注为 `L1 电感 10 μH / 2 A`，符号两端分别对应网表端子 `1` 和 `2`。
+
 [端子定义](part.json) · [符号](symbol.svg)

@@ -1,4 +1,16 @@
 {
   "model": "{channels}组转换触点",
-  "relay_pitch": 44
+  "relay_pitch": 44,
+  "variant": {
+    "when": {"has_nc": false},
+    "model": "{channels}NO",
+    "relay_pitch": 30,
+    "symbol": "symbol-no.svg",
+    "min_scale": 0.8,
+    "omit_ports": ["COM1", "NC1", "NO1", "COM2", "NC2", "NO2"],
+    "ports": [
+      {"id": "NO1-A", "name": "第 1 组常开触点 A 端"},
+      {"id": "NO1-B", "name": "第 1 组常开触点 B 端"}
+    ]
+  }
 }

@@ -10,4 +10,12 @@
 {"id":"power","reference":"PWR1","template":"治具供电@1","sheet":"P01","parameters":{"main_switch":7}}
 ```
 
+## 图面文字
+
+上例标题显示 `PWR1 治具供电`，小字显示 `AC 220 V`，符号内电源开关位号为 `S7`。
+
+```sh
+python wiring.py part 治具供电@1 --parameters '{"main_switch":7}'
+```
+
 [端子定义](part.json) · [线路符号](symbol.svg) · [位号配置](channel-layout.json)

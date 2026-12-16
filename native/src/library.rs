@@ -14,17 +14,20 @@ use xmltree::{Element, XMLNode};
 
 static LIBRARY: Dir = include_dir!("$CARGO_MANIFEST_DIR/../library");
 
-const LEGACY_NAMES: [(&str, &str); 10] = [
-    ("1bxrr16", "继电器板-1BXRR16"),
+const LEGACY_NAMES: [(&str, &str); 13] = [
     ("air-valve-control", "气阀控制"),
     ("limit-switch", "行程开关"),
-    ("rs485-rs232", "串口转接器-RS485转RS232"),
     ("switching-power-supply", "开关电源"),
-    ("usb-ttl", "USB转TTL模块"),
     ("zhongsheng-relay-16in16out", "中盛继电器模块"),
     ("zhongsheng-voltage-8ch", "中盛电压采集模块"),
     ("中盛8通道电压采集模块", "中盛电压采集模块"),
     ("中盛16入16出继电器模块", "中盛继电器模块"),
+    ("中间继电器-双常开", "中间继电器"),
+    ("常开按钮", "按钮"),
+    ("常闭按钮", "按钮"),
+    ("功率电阻", "电阻"),
+    ("极性电容", "电容"),
+    ("发光二极管", "二极管"),
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -276,6 +279,7 @@ pub fn load_with_layout(
             && version.is_none_or(|v| !v.is_empty() && v.bytes().all(|b| b.is_ascii_digit())),
         "模板引用应为 型号 或 型号@版本 {identity:?}"
     );
+    let requested_model = model;
     let model = if LIBRARY.get_dir(model).is_some() {
         model
     } else {
@@ -311,6 +315,10 @@ pub fn load_with_layout(
         );
     }
 
+    let legacy_defaults = public
+        .as_object_mut()
+        .and_then(|fields| fields.remove("legacy_defaults"))
+        .unwrap_or_default();
     let mut counts = HashMap::new();
     let mut variant = false;
     let specs = public["parameters"].as_object();
@@ -327,6 +335,7 @@ pub fn load_with_layout(
         let default = &spec["default"];
         let value = parameters
             .and_then(|parameters| parameters.get(name))
+            .or_else(|| legacy_defaults[requested_model].get(name))
             .unwrap_or(default);
         if let Some(choices) = spec.get("choices") {
             let choices = choices.as_array().context("参数可选值应为数组")?;
@@ -336,6 +345,11 @@ pub fn load_with_layout(
                     .all(|value| value.is_string() && choices.contains(value)),
                 "{identity} 的 {name} 应为以下选项之一：{}",
                 spec["choices"]
+            );
+        } else if spec["type"] == "boolean" {
+            ensure!(
+                default.is_boolean() && value.is_boolean(),
+                "{identity} 的 {name} 应为布尔值 true 或 false"
             );
         } else {
             let min = spec["min"].as_i64().context("模板参数的最小值应为整数")?;
@@ -447,18 +461,58 @@ pub fn load_with_layout(
     }
 
     let generated = layout_symbol || requested_layout;
+    let mut required_variant_pins = HashSet::new();
     let mut root = if generated || variant {
         let layout = match layout {
             Some(value) => value,
             None => read(layout_path)?,
         };
-        public["model"] = json!(format_parameters(string(&layout, "model")?, &counts));
+        let mut active_layout = &layout;
+        let mut active_symbol = symbol;
+        if let Some(alternate) = layout.get("variant").filter(|_| !generated) {
+            if matches_parameters(&alternate["when"], &counts)? {
+                active_layout = alternate;
+                active_symbol = asset_path(&folder, string(alternate, "symbol")?)?;
+                for field in ["min_scale", "name"] {
+                    if let Some(value) = alternate.get(field) {
+                        public[field] = value.clone();
+                    }
+                }
+                if let Some(omitted) = alternate.get("omit_ports") {
+                    for value in omitted.as_array().context("备用图符省略端子应为数组")?
+                    {
+                        let pin = value.as_str().context("省略端子应为文本")?;
+                        ensure!(
+                            ports.remove(pin).is_some(),
+                            "备用图符省略的端子未定义或重复 {pin}"
+                        );
+                    }
+                }
+                for port in array(alternate, "ports")? {
+                    let pin = string(port, "id")?;
+                    ensure!(
+                        is_pin(pin) && ports.insert(pin.to_owned(), port.clone()).is_none(),
+                        "端子 {pin:?} 无效或重复"
+                    );
+                }
+                required_variant_pins.extend(ports.keys().cloned());
+            }
+        }
+        public["model"] = json!(layout_model(active_layout, &counts)?);
         if generated {
-            channel_symbol(&layout, &counts, sizing, clearances)?
+            channel_symbol(active_layout, &counts, sizing, clearances)?
         } else {
-            configure(Element::parse(file(symbol)?)?, &mut ports, &layout, &counts)?
+            configure(
+                Element::parse(file(active_symbol)?)?,
+                &mut ports,
+                active_layout,
+                &counts,
+            )?
         }
     } else {
+        if let Some(layout) = layout.filter(|layout| layout.get("model_parts").is_some()) {
+            public["model"] = json!(layout_model(&layout, &counts)?);
+        }
         Element::parse(file(symbol)?)?
     };
     let size = symbol_size(&root)?;
@@ -502,6 +556,9 @@ pub fn load_with_layout(
         }
         Ok(())
     })?;
+    if let Some(pin) = required_variant_pins.difference(&seen).min() {
+        bail!("备用图符缺少端子锚点 {identity}.{pin}");
+    }
     ensure!(
         variant || generated || anchors.len() == ports.len(),
         "模板端子与锚点不一致 {identity}"
@@ -642,6 +699,32 @@ fn format_parameters(pattern: &str, parameters: &HashMap<String, Value>) -> Stri
         })
 }
 
+fn layout_model(layout: &Value, parameters: &HashMap<String, Value>) -> Result<String> {
+    if let Some(parts) = layout.get("model_parts") {
+        let mut segments = Vec::new();
+        for (name, pattern) in parts.as_object().context("小字分段应为对象")? {
+            if count(parameters, name)? > 0 {
+                let pattern = pattern.as_str().context("小字分段应为文本")?;
+                segments.push(format_parameters(pattern, parameters));
+            }
+        }
+        ensure!(!segments.is_empty(), "至少配置一个输入或输出通道");
+        return Ok(segments.join(" / "));
+    }
+    Ok(format_parameters(string(layout, "model")?, parameters))
+}
+
+fn matches_parameters(when: &Value, parameters: &HashMap<String, Value>) -> Result<bool> {
+    let when = when.as_object().context("配置条件应为对象")?;
+    ensure!(
+        when.keys().all(|name| parameters.contains_key(name)),
+        "配置条件引用了未定义的参数"
+    );
+    Ok(when
+        .iter()
+        .all(|(name, value)| parameters.get(name) == Some(value)))
+}
+
 fn count(counts: &HashMap<String, Value>, name: &str) -> Result<i64> {
     counts
         .get(name)
@@ -713,7 +796,7 @@ fn configure(
             Ok(())
         })?;
         ensure!(labels.is_empty(), "模块图形缺少参数文字位置");
-    } else {
+    } else if layout.get("symbol").is_none() {
         root = channel_symbol(layout, counts, None, &[])?;
     }
     Ok(root)
@@ -745,7 +828,14 @@ fn repeat_relay(
         attribute(first, row_key)? == "1",
         "继电器符号须包含第 1 组触点"
     );
-    let prototype = first.clone();
+    let mut prototype = first.clone();
+    let mut prototype_pins = Vec::new();
+    walk(&mut prototype, &mut |element| {
+        if let Some(pin) = element.attributes.get("data-port") {
+            prototype_pins.push(pin.clone());
+        }
+        Ok(())
+    })?;
     let delta = (channels as f32 - rows.len() as f32) * pitch;
     root.attributes
         .insert("viewBox".into(), format!("0 0 {w} {}", h + delta));
@@ -782,21 +872,25 @@ fn repeat_relay(
     for channel in 1..=channels {
         let mut row = prototype.clone();
         row.attributes.insert(row_key.into(), channel.to_string());
-        let labels: HashMap<_, _> = ["COM", "NO", "NC"]
-            .into_iter()
-            .map(|kind| (format!("{kind}1"), (kind, format!("{kind}{channel}"))))
+        let labels: HashMap<_, _> = prototype_pins
+            .iter()
+            .map(|pin| (pin.as_str(), pin.replacen('1', &channel.to_string(), 1)))
             .collect();
         walk(&mut row, &mut |element| {
             move_y(element, (channel - 1) as f32 * pitch)?;
             if let Some(pin) = element.attributes.get_mut("data-port") {
-                let (kind, replacement) = labels.get(pin).context("继电器端子未定义")?;
+                let replacement = labels.get(pin.as_str()).context("继电器端子未定义")?;
                 let mut data = ports.get(pin).context("继电器端子未定义")?.clone();
                 *pin = replacement.clone();
                 data["id"] = json!(pin);
-                data["name"] = json!(format!("第 {channel} 组 {kind}"));
+                data["name"] = json!(string(&data, "name")?.replacen(
+                    "第 1 组",
+                    &format!("第 {channel} 组"),
+                    1
+                ));
                 ports.insert(pin.clone(), data);
             }
-            if let Some((_, label)) = element
+            if let Some(label) = element
                 .get_text()
                 .and_then(|text| labels.get(text.as_ref()))
             {
@@ -831,15 +925,7 @@ fn channel_symbol(
         let mut y = first_y;
         for section in sections.as_array().context("端子分组应为数组")? {
             if let Some(when) = section.get("when") {
-                let when = when.as_object().context("端子分组条件应为对象")?;
-                ensure!(
-                    when.keys().all(|name| counts.contains_key(name)),
-                    "端子分组引用了未定义的参数"
-                );
-                if !when
-                    .iter()
-                    .all(|(name, value)| counts.get(name) == Some(value))
-                {
+                if !matches_parameters(when, counts)? {
                     continue;
                 }
             }
@@ -983,6 +1069,104 @@ fn channel_symbol(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn static_symbol_variants_keep_the_old_names_and_terminals() -> Result<()> {
+        for (name, legacy, parameters, expected) in [
+            ("按钮", "常闭按钮", json!({"contact": "NC"}), ["COM", "NC"]),
+            ("电阻", "功率电阻", json!({"kind": "power"}), ["1", "2"]),
+            ("电容", "极性电容", json!({"polarized": true}), ["+", "-"]),
+            ("二极管", "发光二极管", json!({"kind": "led"}), ["A", "K"]),
+        ] {
+            let current = load(name, None, Some(&parameters), "#1C5C94")?;
+            let old = load(&format!("{legacy}@1"), None, None, "#1C5C94")?;
+            let default = load(name, None, None, "#1C5C94")?;
+            assert_eq!(current.public["name"], legacy);
+            assert_eq!(old.public, current.public);
+            let terminals: Vec<_> = current
+                .anchors
+                .iter()
+                .map(|anchor| anchor.pin.as_str())
+                .collect();
+            assert_eq!(terminals, expected);
+            let (Asset::Symbol(default_svg), Asset::Symbol(variant_svg)) =
+                (default.asset, current.asset)
+            else {
+                bail!("配件变体应使用符号");
+            };
+            assert_ne!(default_svg, variant_svg);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn zhongsheng_relay_caption_matches_its_enabled_channels() -> Result<()> {
+        let name = "中盛继电器模块@1";
+        let color = "#1C5C94";
+        for (inputs, outputs, caption) in [
+            (0, 16, "16 出"),
+            (16, 0, "16 入"),
+            (1, 16, "1 入 / 16 出"),
+            (16, 16, "16 入 / 16 出"),
+        ] {
+            let parameters = json!({"inputs": inputs, "outputs": outputs});
+            let part = load(name, None, Some(&parameters), color)?;
+            let pins: HashSet<_> = part
+                .anchors
+                .iter()
+                .map(|anchor| anchor.pin.as_str())
+                .collect();
+            assert_eq!(part.public["model"], caption);
+            assert_eq!(pins.contains("COM"), inputs > 0);
+            assert_eq!(
+                pins.iter().filter(|pin| pin.starts_with('X')).count(),
+                inputs
+            );
+            assert_eq!(
+                pins.iter().filter(|pin| pin.starts_with("NO")).count(),
+                outputs
+            );
+        }
+        let invalid = json!({"inputs": 0, "outputs": 0});
+        assert!(load(name, None, Some(&invalid), color).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn intermediate_relay_selects_the_contact_form_and_accepts_the_old_name() -> Result<()> {
+        let name = "中间继电器@1";
+        let color = "#1C5C94";
+        for channels in 1..=9 {
+            for has_nc in [true, false] {
+                let parameters = json!({"channels": channels, "has_nc": has_nc});
+                let template = load(name, None, Some(&parameters), color)?;
+                let mut pins = HashSet::from(["COIL-A".to_owned(), "COIL-B".to_owned()]);
+                for group in 1..=channels {
+                    if has_nc {
+                        pins.extend([
+                            format!("COM{group}"),
+                            format!("NO{group}"),
+                            format!("NC{group}"),
+                        ]);
+                    } else {
+                        pins.extend([format!("NO{group}-A"), format!("NO{group}-B")]);
+                    }
+                }
+                let actual = template
+                    .anchors
+                    .into_iter()
+                    .map(|anchor| anchor.pin)
+                    .collect();
+                assert_eq!(pins, actual, "{channels} contact groups, has_nc={has_nc}");
+            }
+        }
+        let legacy = load("中间继电器-双常开@1", None, None, color)?;
+        let current = load(name, None, Some(&json!({"has_nc": false})), color)?;
+        assert_eq!(legacy.public, current.public);
+        assert_eq!(current.public["model"], "2NO");
+        assert!(load(name, None, Some(&json!({"has_nc": "false"})), color).is_err());
+        Ok(())
+    }
 
     #[test]
     fn serial_converter_selects_only_the_requested_ports() -> Result<()> {

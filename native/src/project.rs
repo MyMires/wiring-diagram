@@ -70,6 +70,7 @@ pub struct SheetPhoto {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Device {
     pub id: String,
     pub reference: String,
@@ -288,6 +289,11 @@ pub fn load(path: &Path) -> Result<Plan> {
             device.layout.as_ref(),
             &[],
         )?;
+        ensure!(
+            template.public["model_locked"] != true || device.note.is_empty(),
+            "{} 的通道小字由模板参数生成，请移除 note 并设置 parameters",
+            device.reference
+        );
         if let Some(station) = &device.station {
             ensure!(printable(station), "{} 的站号应为文本", device.reference);
             ensure!(

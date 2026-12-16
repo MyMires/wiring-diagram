@@ -1,0 +1,18 @@
+{
+  "model": "",
+  "variant": {
+    "when": {
+      "contact": "NC"
+    },
+    "symbol": "symbol-nc.svg",
+    "name": "常闭按钮",
+    "omit_ports": ["NO"],
+    "model": "",
+    "ports": [
+      {
+        "id": "NC",
+        "name": "常闭端"
+      }
+    ]
+  }
+}

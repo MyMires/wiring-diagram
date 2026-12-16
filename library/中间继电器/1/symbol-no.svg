@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 202 80">
+  <rect x="18" y="2" width="166" height="76" rx="6" fill="#f2f7fa" stroke="#6a879b"/>
+  <path d="M 101 16 V 19 M 101 22 V 25 M 101 28 V 31 M 101 34 V 37 M 101 40 V 43"
+        fill="none" stroke="#8396a6" stroke-width=".75"
+        data-relay-linkage="true" data-x="101" data-top="16" data-bottom="45"/>
+
+  <g data-relay-channel="1">
+    <g fill="none" stroke="#285b7d" stroke-width="1.1" data-circuit-role="wire">
+      <line x1="4" x2="74" y1="23" y2="23"/>
+      <line x1="74" x2="120" y1="23" y2="12"/>
+      <line x1="128" x2="198" y1="23" y2="23"/>
+    </g>
+    <g fill="#fff" stroke="#285b7d" stroke-width=".85" data-circuit-role="wire">
+      <circle cx="74" cy="23" r="1.7"/>
+      <circle cx="128" cy="23" r="1.7"/>
+      <circle cx="4" cy="23" r="2" data-port="NO1-A" data-side="left"/>
+      <circle cx="198" cy="23" r="2" data-port="NO1-B" data-side="right"/>
+    </g>
+    <g fill="#172b3c" font-family="DejaVu Sans, sans-serif" font-size="8.5">
+      <text x="26" y="18">NO1-A</text>
+      <text x="176" y="18" text-anchor="end">NO1-B</text>
+    </g>
+  </g>
+
+  <g data-relay-coil="true">
+    <g fill="none" stroke="#285b7d" stroke-width="1.1" data-circuit-role="wire">
+      <line x1="4" x2="82" y1="57" y2="57"/>
+      <line x1="120" x2="198" y1="57" y2="57"/>
+      <rect x="82" y="45" width="38" height="24"/>
+    </g>
+    <g fill="#fff" stroke="#285b7d" stroke-width=".85" data-circuit-role="wire">
+      <circle cx="4" cy="57" r="2" data-port="COIL-A" data-side="left"/>
+      <circle cx="198" cy="57" r="2" data-port="COIL-B" data-side="right"/>
+    </g>
+    <g fill="#172b3c" font-family="DejaVu Sans, sans-serif" font-size="8.5">
+      <text x="26" y="52">COIL-A</text>
+      <text x="176" y="52" text-anchor="end">COIL-B</text>
+    </g>
+    <text x="101" y="60" text-anchor="middle" font-family="Noto Sans CJK SC, sans-serif"
+          font-size="8.5" fill="#465968" data-text-role="description">线圈</text>
+  </g>
+</svg>

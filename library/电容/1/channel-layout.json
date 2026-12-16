@@ -1,0 +1,22 @@
+{
+  "model": "无极性",
+  "variant": {
+    "when": {
+      "polarized": true
+    },
+    "symbol": "symbol-polarized.svg",
+    "name": "极性电容",
+    "omit_ports": ["1", "2"],
+    "model": "",
+    "ports": [
+      {
+        "id": "+",
+        "name": "正端"
+      },
+      {
+        "id": "-",
+        "name": "负端"
+      }
+    ]
+  }
+}

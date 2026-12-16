@@ -1,0 +1,12 @@
+{
+  "model": "",
+  "variant": {
+    "when": {
+      "kind": "led"
+    },
+    "symbol": "symbol-led.svg",
+    "name": "发光二极管",
+    "model": "",
+    "ports": []
+  }
+}

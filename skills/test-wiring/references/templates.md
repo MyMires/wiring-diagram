@@ -33,8 +33,10 @@
 
 ## 配置参数和可变端子
 
-- 用 `parameters` 声明可配置字段及 `label` 和 `default`。整数参数用 `min` 和 `max` 限定范围，字符串参数用 `choices` 列出可选值。记录参数范围依据及其默认值对图面和有效端子的影响。
+- 用 `parameters` 声明可配置字段及 `label` 和 `default`。整数参数用 `min` 和 `max` 限定范围，字符串参数用 `choices` 列出可选值，布尔参数用 `type: "boolean"` 声明。记录参数范围依据及其默认值对图面和有效端子的影响。
 - 有 `symbol.svg` 时，默认配置使用该图符。具备 `channel-layout.json` 的 `sections` 时，也可由分组直接生成图符，端子显示名取 `ports[].name`。
 - 分组用 `pins` 列出端子，可用 `when` 指定必须同时匹配的参数值。布局可通过 `distinct_parameters` 声明取值必须互不相同的参数，并在 `model` 中用参数占位符生成小字。固定和可变端子均由模板定义，连通关系由工程网络定义。
+- 小字必须与通道数保持一致时，在 `part.json` 声明 `model_locked: true`，工程实例的 `note` 须省略或为空。布局可用 `model_parts` 按顺序声明通道参数及对应的小字格式，仅显示数量大于 0 的分段，各段用 ` / ` 连接，至少有一段。
+- 非默认配置需要使用备用符号时，可在布局的 `variant` 内用 `when` 指定条件，并声明备用的 `symbol`、`model`、附加 `ports` 和所需布局规则，必要时用 `name` 设置配置对应的默认显示名称。共用端子沿用 `part.json` 中的定义，备用配置取消的端子用 `omit_ports` 显式列出。每个保留或新增的端子都必须有对应的图符锚点。合并模板时，需兼容的旧标识先在工具中设置映射，再按需在 `part.json` 的 `legacy_defaults` 中记录旧标识对应的参数默认值。
 - 仅替换内部位号时，在 `channel-layout.json` 的 `labels` 中声明格式，在对应 SVG `<text>` 上用 `data-parameter-label` 指向参数名。
 - 用 `part` 检查默认值、边界值和代表性参数下的端子，再用包含相应端子的工程出图，核对布局、引线和标签。

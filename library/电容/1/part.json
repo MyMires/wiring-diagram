@@ -18,5 +18,17 @@
       "name": "另一端"
     }
   ],
-  "min_scale": 0.8
+  "min_scale": 0.8,
+  "parameters": {
+    "polarized": {
+      "label": "有极性",
+      "type": "boolean",
+      "default": false
+    }
+  },
+  "legacy_defaults": {
+    "极性电容": {
+      "polarized": true
+    }
+  }
 }

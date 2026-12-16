@@ -10,4 +10,8 @@
 {"id":"fuse","reference":"F1","template":"保险丝@1","sheet":"P01","note":"1 A"}
 ```
 
+## 图面文字
+
+上例的图面标注为 `F1 保险丝 1 A`，符号两端分别对应网表端子 `1` 和 `2`。
+
 [端子定义](part.json) · [符号](symbol.svg)

@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "title": "中盛继电器模块配置对照",
+  "sheets": [
+    {"id": "P01", "title": "纯输入与纯输出"},
+    {"id": "P02", "title": "输入与输出混合"}
+  ],
+  "instances": [
+    {"id": "output16", "reference": "RB2", "template": "中盛继电器模块@1", "sheet": "P01", "station": "02", "parameters": {"inputs": 0, "outputs": 16}},
+    {"id": "input16", "reference": "RB3", "template": "中盛继电器模块@1", "sheet": "P01", "station": "03", "parameters": {"inputs": 16, "outputs": 0}},
+    {"id": "output4", "reference": "RB4", "template": "中盛继电器模块@1", "sheet": "P01", "station": "04", "parameters": {"inputs": 0, "outputs": 4}},
+    {"id": "mixed1_16", "reference": "RB5", "template": "中盛继电器模块@1", "sheet": "P02", "station": "05", "parameters": {"inputs": 1, "outputs": 16}},
+    {"id": "mixed8_8", "reference": "RB6", "template": "中盛继电器模块@1", "sheet": "P02", "station": "06", "parameters": {"inputs": 8, "outputs": 8}},
+    {"id": "mixed16_16", "reference": "RB7", "template": "中盛继电器模块@1", "sheet": "P02", "station": "07", "parameters": {"inputs": 16, "outputs": 16}}
+  ],
+  "nets": []
+}

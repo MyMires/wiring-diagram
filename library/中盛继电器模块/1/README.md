@@ -4,7 +4,7 @@
 
 ## 使用方法
 
-`inputs` 和 `outputs` 均支持 1–16，默认各 16。减少通道数会移除超出配置的编号端子。最小输入配置仍包含 `X1` 和输入公共端 `COM`。实物为纯输出板时，使用对应的纯输出模板。`station` 用文本填写以保留前导零。新工程使用 `DC+` 和 `DC-`，旧工程的 `V+` 和 `V-` 仍可解析。旧模板 ID `中盛16入16出继电器模块` 和 `zhongsheng-relay-16in16out` 也可解析。
+`inputs` 和 `outputs` 均支持 0–16，默认各 16，至少有一项大于 0。减少通道数会移除超出配置的编号端子。`inputs: 0` 时省去全部 `Xn` 和输入公共端 `COM`。`outputs: 0` 时省去全部输出触点。`station` 用文本填写以保留前导零。新工程使用 `DC+` 和 `DC-`，旧工程的 `V+` 和 `V-` 仍可解析。旧模板 ID `中盛16入16出继电器模块` 和 `zhongsheng-relay-16in16out` 也可解析。
 
 ```json
 {"id":"relay","reference":"K1","template":"中盛继电器模块@1","sheet":"P01","station":"01","parameters":{"inputs":8,"outputs":8}}
@@ -19,7 +19,9 @@ python wiring.py part 中盛继电器模块@1 --parameters '{"inputs":8,"outputs
 ## 图面文字
 
 - 标题由实例位号和模板名称「中盛继电器模块」组成。上例显示 `K1 中盛继电器模块`。
-- 小字按 `{inputs} 入 / {outputs} 出` 生成。有站号时追加 ` · 站号 {station}`。上例显示 `8 入 / 8 出 · 站号 01`。
+- 小字和端子都由 `inputs`、`outputs` 生成，小字仅显示大于 0 的通道数量。有站号时追加 ` · 站号 {station}`。上例显示 `8 入 / 8 出 · 站号 01`。纯输出实例使用 `{"inputs":0,"outputs":16}`，有 02 站号时显示 `16 出 · 站号 02`。通过修改通道参数更新小字，工程实例省略 `note`。
 - 图符内的端子字样采用当前配置的端子定义。
 
 [端子定义](part.json) · [默认符号](symbol.svg) · [通道配置](channel-layout.json)
+
+[六种配置示例](../../../projects/zhongsheng-voltage/project-relay-variants.json) · [纯输入与纯输出 SVG](../../../projects/zhongsheng-voltage/wiring-relay-variants-p01.svg) · [混合配置 SVG](../../../projects/zhongsheng-voltage/wiring-relay-variants-p02.svg)

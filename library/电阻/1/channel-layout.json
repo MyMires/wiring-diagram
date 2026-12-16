@@ -1,0 +1,12 @@
+{
+  "model": "",
+  "variant": {
+    "when": {
+      "kind": "power"
+    },
+    "symbol": "symbol-power.svg",
+    "name": "功率电阻",
+    "model": "",
+    "ports": []
+  }
+}

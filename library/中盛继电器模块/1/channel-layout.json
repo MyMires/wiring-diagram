@@ -1,5 +1,5 @@
 {
-  "model": "{inputs} 入 / {outputs} 出",
+  "model_parts": {"inputs": "{inputs} 入", "outputs": "{outputs} 出"},
   "width": 154,
   "pitch": 10.5,
   "first_y": 7,

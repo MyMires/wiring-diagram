@@ -10,4 +10,12 @@
 {"id":"switches","reference":"S2-S3","template":"行程开关@1","sheet":"P01","parameters":{"count":2,"start":2}}
 ```
 
+## 图面文字
+
+上例标题显示 `S2-S3 行程开关`，小字显示 `2只`，符号内显示 `S2` 和 `S3`。
+
+```sh
+python wiring.py part 行程开关@1 --parameters '{"count":2,"start":2}'
+```
+
 [端子定义](part.json) · [单只开关符号](symbol.svg) · [重复配置](channel-layout.json)

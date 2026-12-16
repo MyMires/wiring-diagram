@@ -18,5 +18,20 @@
       "name": "另一端"
     }
   ],
-  "min_scale": 0.8
+  "min_scale": 0.8,
+  "parameters": {
+    "kind": {
+      "label": "电阻类型",
+      "choices": [
+        "standard",
+        "power"
+      ],
+      "default": "standard"
+    }
+  },
+  "legacy_defaults": {
+    "功率电阻": {
+      "kind": "power"
+    }
+  }
 }

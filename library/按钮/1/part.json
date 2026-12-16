@@ -1,5 +1,5 @@
 {
-  "id": "常开按钮",
+  "id": "按钮",
   "version": 1,
   "name": "常开按钮",
   "model": "",
@@ -18,5 +18,20 @@
       "name": "常开端"
     }
   ],
-  "min_scale": 0.8
+  "min_scale": 0.8,
+  "parameters": {
+    "contact": {
+      "label": "按钮触点形式",
+      "choices": [
+        "NO",
+        "NC"
+      ],
+      "default": "NO"
+    }
+  },
+  "legacy_defaults": {
+    "常闭按钮": {
+      "contact": "NC"
+    }
+  }
 }

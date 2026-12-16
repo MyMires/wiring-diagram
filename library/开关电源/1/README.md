@@ -10,4 +10,8 @@
 {"id":"supply","reference":"PS1","template":"开关电源@1","sheet":"P01","name":"UUT电源","note":"15 V / 1 A"}
 ```
 
+## 图面文字
+
+上例标题显示 `PS1 UUT电源`，小字显示 `15 V / 1 A`。
+
 [端子定义](part.json) · [符号](symbol.svg)

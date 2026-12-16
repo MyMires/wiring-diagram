@@ -19,16 +19,19 @@ from wiring_version import __version__
 LIBRARY = Path(__file__).resolve().parent / "library"
 # Keep projects saved with the original template IDs loadable.
 LEGACY_TEMPLATE_IDS = {
-    "1bxrr16": "继电器板-1BXRR16",
     "air-valve-control": "气阀控制",
     "limit-switch": "行程开关",
-    "rs485-rs232": "串口转接器-RS485转RS232",
     "switching-power-supply": "开关电源",
-    "usb-ttl": "USB转TTL模块",
     "zhongsheng-relay-16in16out": "中盛继电器模块",
     "zhongsheng-voltage-8ch": "中盛电压采集模块",
     "中盛8通道电压采集模块": "中盛电压采集模块",
     "中盛16入16出继电器模块": "中盛继电器模块",
+    "中间继电器-双常开": "中间继电器",
+    "常开按钮": "按钮",
+    "常闭按钮": "按钮",
+    "功率电阻": "电阻",
+    "极性电容": "电容",
+    "发光二极管": "二极管",
 }
 TOKEN = re.compile(r"[a-zA-Z0-9_-]+\Z")
 TEMPLATE_TOKEN = re.compile(r"[\w-]+\Z")
@@ -48,6 +51,10 @@ SYMBOL_TEXT_COLORS = {
 }
 SIDES = ("left", "right", "top", "bottom")
 FIELDS = ("name", "reference", "note")
+INSTANCE_FIELDS = {
+    *FIELDS, "id", "sheet", "template", "view", "parameters", "layout", "rotation",
+    "note_rotation", "reference_rotation", "name_rotation", "text_rotation", "station", "inline_at",
+}
 MODULE_GAP = 12
 COMPONENT_SCALE = .4
 COMPONENT_FONT = 9
@@ -133,6 +140,22 @@ def rotate_template(template, rotation):
     return replace(template, asset=asset, size=size, anchors=anchors, rotation=rotation)
 
 
+def layout_model(layout, parameters):
+    if "model_parts" in layout:
+        segments = [pattern.format(**parameters) for name, pattern in layout["model_parts"].items()
+                    if parameters[name] > 0]
+        require(segments, "至少配置一个输入或输出通道")
+        return " / ".join(segments)
+    return layout["model"].format(**parameters)
+
+
+def matches_parameters(when, parameters):
+    require(isinstance(when, dict) and when.keys() <= parameters.keys(),
+            "配置条件应为由已定义参数名组成的对象")
+    return all(type(parameters[name]) is type(value) and parameters[name] == value
+               for name, value in when.items())
+
+
 def channel_symbol(layout, counts, sizing=None, clearances=()):
     sizing = sizing or {}
     w = max(layout["width"], sizing.get("width", 0))
@@ -142,10 +165,7 @@ def channel_symbol(layout, counts, sizing=None, clearances=()):
     for side, sections in layout["sections"].items():
         y = first_y
         for section in sections:
-            when = section.get("when", {})
-            require(isinstance(when, dict) and when.keys() <= counts.keys(),
-                    "端子分组条件应为由已定义参数名组成的对象")
-            if not all(counts[name] == value for name, value in when.items()):
+            if not matches_parameters(section.get("when", {}), counts):
                 continue
             groups = [section["pins"]]
             if "parameter" in section:
@@ -270,6 +290,7 @@ def repeat_relay_symbol(symbol, ports, channels, pitch):
     require(rows and rows[0].get("data-relay-channel") == "1" and all(node is not None for node in (coil, linkage, outline)),
             "继电器符号须包含第 1 组触点、线圈、联动线和外框")
     prototype = rows[0]
+    prototype_pins = [node.get("data-port") for node in prototype.iter() if "data-port" in node.attrib]
     row_index = list(root).index(prototype)
     delta = (channels - len(rows)) * pitch
     root.set("viewBox", f"0 0 {width:g} {height + delta:g}")
@@ -287,12 +308,13 @@ def repeat_relay_symbol(symbol, ports, channels, pitch):
         row = deepcopy(prototype)
         row.set("data-relay-channel", str(channel))
         shift_symbol_y(row, (channel - 1) * pitch)
-        labels = {f"{contact}1": f"{contact}{channel}" for contact in ("COM", "NO", "NC")}
+        labels = {pin: pin.replace("1", str(channel), 1) for pin in prototype_pins}
         for node in row.iter():
             if (pin := node.get("data-port")) is not None:
                 new_pin = labels[pin]
                 node.set("data-port", new_pin)
-                expanded[new_pin] = {**ports[pin], "id": new_pin, "name": f"第 {channel} 组 {pin[:-1]}"}
+                name = ports[pin]["name"].replace("第 1 组", f"第 {channel} 组", 1)
+                expanded[new_pin] = {**ports[pin], "id": new_pin, "name": name}
             if node.text in labels:
                 node.text = labels[node.text]
         root.insert(row_index + channel - 1, row)
@@ -341,6 +363,7 @@ def load_template(identity, view=None, parameters=None, *, internal_color=DEFAUL
     model, sep, version = identity.partition("@")
     require(TEMPLATE_TOKEN.fullmatch(model) and (not sep or version.isdecimal()),
             f"模板引用应为 型号 或 型号@版本 {identity!r}")
+    requested_model = model
     model_dir = LIBRARY / model
     if model in LEGACY_TEMPLATE_IDS and not model_dir.is_dir():
         model = LEGACY_TEMPLATE_IDS[model]
@@ -358,7 +381,8 @@ def load_template(identity, view=None, parameters=None, *, internal_color=DEFAUL
     specs = public.get("parameters", {})
     parameters = {} if parameters is None else parameters
     require(isinstance(parameters, dict) and parameters.keys() <= specs.keys(), f"{identity} 的模板参数无效")
-    counts = {key: parameters.get(key, spec["default"]) for key, spec in specs.items()}
+    legacy_defaults = public.pop("legacy_defaults", {}).get(requested_model, {})
+    counts = {key: parameters.get(key, legacy_defaults.get(key, spec["default"])) for key, spec in specs.items()}
     for key, value in counts.items():
         spec = specs[key]
         if "choices" in spec:
@@ -366,6 +390,9 @@ def load_template(identity, view=None, parameters=None, *, internal_color=DEFAUL
             require(isinstance(choices, list)
                     and all(isinstance(item, str) and item in choices for item in (spec["default"], value)),
                     f"{identity} 的 {key} 应为以下选项之一：{choices}")
+        elif spec.get("type") == "boolean":
+            require(type(spec["default"]) is bool and type(value) is bool,
+                    f"{identity} 的 {key} 应为布尔值 true 或 false")
         else:
             require(type(spec["default"]) is int and type(value) is int and spec["min"] <= value <= spec["max"],
                     f"{identity} 的 {key} 应为 {spec['min']}–{spec['max']} 的整数")
@@ -375,7 +402,9 @@ def load_template(identity, view=None, parameters=None, *, internal_color=DEFAUL
     sizing = sizing or {}
     spacing = sizing.get("pin_spacing", {})
     require(isinstance(spacing, dict), "layout.pin_spacing 应为管脚间距对象")
-    for value in [sizing[key] for key in ("width", "height") if key in sizing] + list(spacing.values()):
+    dimensions = [sizing[key] for key in ("width", "height") if key in sizing]
+    requested_layout = bool(dimensions or spacing or clearances)
+    for value in dimensions + list(spacing.values()):
         require(type(value) in (int, float) and 0 < value <= 10000, "layout 尺寸和间距应为 0 到 10000 的正数")
     symbol = folder / "symbol.svg"
     photo = folder / "photo.json"
@@ -395,7 +424,7 @@ def load_template(identity, view=None, parameters=None, *, internal_color=DEFAUL
     view = public["views"][0] if view is None else view
     require(view in public["views"], f"配件 {identity} 不支持图面 {view!r}")
     adjustable = view == "symbol" and has_sections
-    require(not (sizing or clearances) or adjustable, f"{identity} 当前图面不支持调整符号尺寸或管脚间距")
+    require(not requested_layout or adjustable, f"{identity} 当前图面不支持调整符号尺寸或管脚间距")
     if view == "photo":
         require(not variant, f"{identity} 的实物图面不支持重排通道数")
         info = read_json(photo)
@@ -412,11 +441,28 @@ def load_template(identity, view=None, parameters=None, *, internal_color=DEFAUL
         require(anchors.keys() == ports.keys(), f"实物模板端子与锚点不一致 {identity}")
         return Template(public, asset, (width, height), anchors, view)
 
-    generated = layout_symbol or bool(sizing or clearances)
+    generated = layout_symbol or requested_layout
+    required_variant_pins = set()
     if generated:
         root = ET.fromstring(channel_symbol(layout, counts, sizing, clearances))
     elif variant:
         layout = layout or read_json(layout_path)
+        alternate = layout.get("variant")
+        if alternate is not None and matches_parameters(alternate["when"], counts):
+            layout = alternate
+            symbol = local_file(folder, layout["symbol"])
+            for field in ("min_scale", "name"):
+                if field in layout:
+                    public[field] = layout[field]
+            omitted = layout.get("omit_ports", [])
+            require(isinstance(omitted, list), "备用图符省略端子应为数组")
+            for pin in omitted:
+                require(isinstance(pin, str) and pin in ports, f"备用图符省略的端子未定义或重复 {pin!r}")
+                del ports[pin]
+            extra_ports = indexed(layout["ports"], "id", "端子", PORT_TOKEN.fullmatch)
+            require(ports.keys().isdisjoint(extra_ports), "备用图符端子与默认端子重复")
+            ports.update(extra_ports)
+            required_variant_pins = set(ports)
         repeat_switches = layout.get("repeat_switches", False)
         if repeat_switches:
             asset, ports = repeat_switch_symbol(symbol, ports, counts["count"], counts["start"])
@@ -424,10 +470,11 @@ def load_template(identity, view=None, parameters=None, *, internal_color=DEFAUL
             asset, ports = repeat_relay_symbol(symbol, ports, counts["channels"], layout["relay_pitch"])
         elif "labels" in layout:
             asset = label_symbol(symbol, layout["labels"], counts)
+        elif "symbol" in layout:
+            asset = symbol.read_bytes()
         else:
             asset = channel_symbol(layout, counts)
         root = ET.fromstring(asset)
-        public["model"] = layout["model"].format(**counts)
     else:
         root = ET.parse(symbol).getroot()
     x, y, width, height = map(float, root.attrib["viewBox"].split())
@@ -449,13 +496,15 @@ def load_template(identity, view=None, parameters=None, *, internal_color=DEFAUL
             anchors[port] = (pin_x, pin_y, side)
             pin_artwork.add(node)
             pin_artwork.update(leads_at[(pin_x, pin_y)])
+    missing = sorted(required_variant_pins - anchors.keys())
+    require(not missing, f"备用图符缺少端子锚点 {identity}.{', '.join(missing)}")
     if variant or generated:
         require(anchors.keys() <= ports.keys(), f"图形使用了模板未定义的端子 {identity}")
         public["ports"] = [ports[pin] for pin in anchors]
     else:
         require(anchors.keys() == ports.keys(), f"模板端子与锚点不一致 {identity}")
-    if generated:
-        public["model"] = layout["model"].format(**counts)
+    if variant or generated or "model_parts" in layout:
+        public["model"] = layout_model(layout, counts)
     return Template(public, style_symbol(root, ports, pin_artwork, identity, internal_color, port_names=layout_symbol),
                     (width, height), anchors, view, adjustable)
 
@@ -504,6 +553,9 @@ def project_data(path):
     instances = indexed(data["instances"], "id", "配件实例")
     require(sheets and instances, "工程至少需要一页和一个配件实例")
     indexed(instances.values(), "reference", "位号")
+    for device in instances.values():
+        unknown = sorted(device.keys() - INSTANCE_FIELDS)
+        require(not unknown, f"{device['reference']} 的实例字段未知：{', '.join(unknown)}")
     require(data["version"] == 2 or all(device.get("layout") is None for device in instances.values()),
             "layout 需要工程版本 2")
     text_rotation = data.get("text_rotation", "horizontal")
@@ -528,6 +580,8 @@ def project_data(path):
                     f"{device['reference']} 的 {field} 应为 0、90、180 或 270")
             require(not angle or data["version"] == 2, f"{field} 需要工程版本 2")
         require(not device.get("rotation") or device.get("inline_at") is None, "inline_at 元件的方向由引线决定")
+        require(not templates[ident].public.get("model_locked") or not device.get("note"),
+                f"{device['reference']} 的通道小字由模板参数生成，请移除 note 并设置 parameters")
         if "station" in device:
             station = device["station"]
             require("station" in templates[ident].public["fields"], f"{device['reference']} 的模板不支持站号")

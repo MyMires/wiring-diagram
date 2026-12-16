@@ -10,4 +10,12 @@
 {"id":"valve","reference":"VALVE1","template":"气阀控制@1","sheet":"P01","parameters":{"left_start":12,"right_start":13,"limit_switch":14,"emergency_stop":15}}
 ```
 
+## 图面文字
+
+上例标题显示 `VALVE1 气阀控制`，小字显示 `双启动 / 行程 / 急停`，符号内开关位号为 `S12` 至 `S15`。
+
+```sh
+python wiring.py part 气阀控制@1 --parameters '{"left_start":12,"right_start":13,"limit_switch":14,"emergency_stop":15}'
+```
+
 [端子定义](part.json) · [线路符号](symbol.svg) · [位号配置](channel-layout.json)
