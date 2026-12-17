@@ -952,6 +952,7 @@ def layout_group_side(side, leads, groups, font, spacing, make_part, following_l
             if not vertical and not part.caption.parts:
                 line = " ".join(filter(None, (part.caption.text, part.caption.second_line)))
                 line_width = width(line, COMPONENT_FONT)
+                # Each bridge stage points to the first series slot beyond the junction.
                 caption_shared = all(stage < len(chain)
                                      and line_width <= group_part_size(chain[stage], False)[0]
                                      for (_, chain, _), stage in zip(runs, stages, strict=True))
@@ -995,6 +996,7 @@ def layout_group_side(side, leads, groups, font, spacing, make_part, following_l
         first, last = sorted(indices)
         minimum = minimum_vertical_bridge_span(part) if compact_rows else group_part_size(part, False)[0]
         if caption_shared:
+            # A shared caption sits between the artwork and text of the two endpoint lanes.
             minimum = max(minimum, lanes[first].extents[1] + lanes[last].extents[0]
                           + vertical_caption_height(part) + BRIDGE_SPAN_PADDING)
         extra = max(0, minimum - sum(gaps[first:last])) / (last - first)

@@ -18,7 +18,7 @@ python wiring.py part 中盛电压采集模块@1 --parameters '{"channels":4}'
 
 旧工程中的模板 ID `中盛8通道电压采集模块` 和 `zhongsheng-voltage-8ch` 仍可解析。
 
-在 v2 工程中，`layout` 可设置符号的最小宽高和指定管脚的最小间距。使用 `lead_groups` 时，绘图器会按所需净空拉开管脚，使外部引线直出。[布局规则](../../../skills/test-wiring/references/projects.md#调整符号尺寸和管脚间距) · [第 1、2 通道反馈滤波示例](../../../projects/zhongsheng-voltage/project-feedback-filter.json)
+在 v2 工程中，`layout` 可设置符号的最小宽高和指定管脚的最小间距。使用 `lead_groups` 时，绘图器会按所需净空拉开管脚，使外部引线直出。[布局规则](../../../skills/test-wiring/references/projects.md#调整符号尺寸和管脚间距) · [跨接组排版](../../../skills/test-wiring/references/projects.md#自动排版跨接组) · [第 1、2 通道反馈滤波示例](../../../projects/zhongsheng-voltage/project-feedback-filter.json) · [示例 SVG](../../../projects/zhongsheng-voltage/wiring-feedback-filter.svg)
 
 ## 实例位号规范
 

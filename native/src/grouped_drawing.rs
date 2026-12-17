@@ -262,6 +262,7 @@ impl<'a> GroupSide<'a> {
                         .collect::<Vec<_>>()
                         .join(" ");
                     let line_width = width(&line, COMPONENT_FONT);
+                    // Each bridge stage points to the first series slot beyond the junction.
                     caption_shared = parts.iter().zip(stages).all(|(chain, stage)| {
                         chain
                             .get(*stage)
@@ -345,6 +346,7 @@ impl<'a> GroupSide<'a> {
             let minimum = if compact_rows {
                 let symbol = minimum_vertical_bridge_span(&branch.part);
                 if branch.caption_shared {
+                    // A shared caption sits between the artwork and text of the two endpoint lanes.
                     let text = lanes[first].extents.1
                         + lanes[last].extents.0
                         + vertical_caption_height(&branch.part)
