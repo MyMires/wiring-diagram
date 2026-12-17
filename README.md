@@ -41,6 +41,8 @@ CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUSTFLAGS="-C target-feature=+crt-static" \
 
 ## 工具版本
 
+当前源码版本为 `0.5.0`，包含跨接组共列排版、管脚间距优化和器件位号规范。
+
 工具版本采用 `主版本.次版本.修订号`。发布时同步更新 `wiring_version.py`、`native/Cargo.toml` 和锁文件。重新构建后，核对源码版和 Windows 版的 `--version`、EXE 文件属性及代表性工程出图。Git 标签 `v<版本号>` 指向已经验证的发布提交。[源码版本](wiring_version.py) · [原生构建配置](native/Cargo.toml)
 
 当前工具读取 v1 和 v2 工程 JSON。引线组、实例旋转、尺寸和管脚间距，以及器件文字和网名旋转配置使用 `"version": 2`。`型号@版本` 选定器件模板版本。[工程格式](skills/test-wiring/references/projects.md) · [模板格式](skills/test-wiring/references/templates.md)
