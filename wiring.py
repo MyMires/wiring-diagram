@@ -1125,9 +1125,17 @@ def text_angles(device, angle):
     return (device.get(field, base) for field in ("reference_rotation", "name_rotation", "note_rotation"))
 
 
+def model_caption(device, template):
+    model = template.public["model"]
+    note = device.get("note", "")
+    if template.public.get("note_append") is True:
+        return " · ".join(filter(None, (model, note)))
+    return note or model
+
+
 def component_caption(device, template, angle, stacked=False):
     name = device.get("name") or template.public["name"]
-    note = device.get("note") or template.public["model"]
+    note = model_caption(device, template)
     station = f"站号 {device['station']}" if device.get("station") else ""
     reference_angle, name_angle, note_angle = text_angles(device, angle)
     if stacked and not any((reference_angle, name_angle, note_angle)):
@@ -1144,7 +1152,7 @@ def device_block(device, template, tags, inline, groups, make_part, following_la
         (device["reference"], reference_angle),
         (device.get("name") or template.public["name"], name_angle),
     ), "   ", 14)
-    model = device.get("note") or template.public["model"]
+    model = model_caption(device, template)
     station = f"站号 {device['station']}" if device.get("station") else ""
     if compact_caption:
         note = component_caption(device, template, 0)

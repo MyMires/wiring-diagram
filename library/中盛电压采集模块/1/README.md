@@ -31,3 +31,5 @@ python wiring.py part 中盛电压采集模块@1 --parameters '{"channels":4}'
 - 图符内的端子字样采用当前配置的端子定义。
 
 [端子定义](part.json) · [默认符号](symbol.svg) · [通道配置](channel-layout.json)
+
+需要同时显示通道数、量程和站号，或使用电压、电流和混合端子组时，可查阅[第 2 版](../2/README.md)。

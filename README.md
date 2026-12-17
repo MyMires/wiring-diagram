@@ -41,7 +41,7 @@ CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUSTFLAGS="-C target-feature=+crt-static" \
 
 ## 工具版本
 
-当前源码版本为 `0.5.0`，包含跨接组共列排版、管脚间距优化和器件位号规范。
+当前源码版本为 `0.6.0`，新增中盛电压采集模块第 2 版，支持三种采集模式，并可同时标注通道数、量程和站号。
 
 工具版本采用 `主版本.次版本.修订号`。发布时同步更新 `wiring_version.py`、`native/Cargo.toml` 和锁文件。重新构建后，核对源码版和 Windows 版的 `--version`、EXE 文件属性及代表性工程出图。Git 标签 `v<版本号>` 指向已经验证的发布提交。[源码版本](wiring_version.py) · [原生构建配置](native/Cargo.toml)
 
@@ -52,6 +52,8 @@ CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUSTFLAGS="-C target-feature=+crt-static" \
 用 `part` 查询当前可用模板。每个版本的 `library/型号/版本/README.md` 介绍用途、接线端子、配置方法和使用限制，附工程实例示例。新增模板或改变接口、参数和视图时，同步更新对应版本的说明。[器件文档约定](skills/test-wiring/references/templates.md#维护器件文档)
 
 按钮、电阻、电容和二极管可在同一类模板中配置触点或符号类型。常开与常闭用 `contact` 选择，有无极性用 `polarized` 选择，功率电阻和 LED 用各自的 `kind` 选择。网表使用所选配置的端子。[按钮](library/按钮/1/README.md) · [电阻](library/电阻/1/README.md) · [电容](library/电容/1/README.md) · [二极管](library/二极管/1/README.md)
+
+中盛电压采集模块第 2 版沿用供电、通信和接地接口，支持三种采集端子组合，标题下方可同时显示通道数、量程和站号。[模板说明](library/中盛电压采集模块/2/README.md)
 
 ## 示例工程
 

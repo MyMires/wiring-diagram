@@ -1,4 +1,5 @@
 use std::{
+    borrow::Cow,
     collections::HashMap,
     fmt::Write as _,
     io::Write as _,
@@ -627,16 +628,23 @@ fn vertical_rail(leads: &[Lead<'_>], side: Side, spacing: f32, padding: f32) -> 
     )
 }
 
-fn captions<'a>(device: &'a Device, template: &'a Template) -> Result<(&'a str, &'a str)> {
+fn captions<'a>(device: &'a Device, template: &'a Template) -> Result<(&'a str, Cow<'a, str>)> {
     let name = if device.name.is_empty() {
         string(&template.public, "name")?
     } else {
         &device.name
     };
     let note = if device.note.is_empty() {
-        string(&template.public, "model")?
+        Cow::Borrowed(string(&template.public, "model")?)
+    } else if template.public["note_append"] == true {
+        let model = string(&template.public, "model")?;
+        if model.is_empty() {
+            Cow::Borrowed(device.note.as_str())
+        } else {
+            Cow::Owned(format!("{model} · {}", device.note))
+        }
     } else {
-        &device.note
+        Cow::Borrowed(device.note.as_str())
     };
     Ok((name, note))
 }
@@ -658,14 +666,14 @@ fn component_caption(
         let mut caption =
             Caption::fields(&[(&device.reference, 0), (name, 0)], " ", COMPONENT_FONT);
         caption.second_line =
-            Caption::fields(&[(note, 0), (&station, 0)], " ", COMPONENT_FONT).text;
+            Caption::fields(&[(&note, 0), (&station, 0)], " ", COMPONENT_FONT).text;
         return Ok(caption);
     }
     Ok(Caption::fields(
         &[
             (&device.reference, reference_angle),
             (name, name_angle),
-            (note, note_angle),
+            (&note, note_angle),
             (&station, 0),
         ],
         " ",
@@ -705,9 +713,13 @@ impl<'a> Block<'a> {
                 .as_ref()
                 .map(|station| format!("站号 {station}"))
                 .unwrap_or_default();
-            Caption::fields(&[(model, note_angle), (&station, 0)], " · ", COMPONENT_FONT)
+            Caption::fields(
+                &[(&model, note_angle), (&station, 0)],
+                " · ",
+                COMPONENT_FONT,
+            )
         } else {
-            let mut note = model.to_owned();
+            let mut note = model.into_owned();
             if let Some(station) = &device.station {
                 write!(note, " · 站号 {station}")?;
             }
