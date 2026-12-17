@@ -70,6 +70,8 @@ CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUSTFLAGS="-C target-feature=+crt-static" \
 - 气阀控制和治具供电工程展示组合线路及其可配置的开关位号。[气阀控制工程](projects/air-valve-control/project.json) · [治具供电工程](projects/治具供电/project.json) · [治具供电接线图](projects/治具供电/wiring.svg)
 - 常用电路元件工程展示独立符号及串画到继电器引线上的功率电阻。在元件实例填写 `inline_at` 选择组合端子，接线仍由 `nets` 定义。[工程](projects/常用电路元件/project.json) · [继电器与功率电阻接线](projects/常用电路元件/wiring-p01.svg) · [元件符号一览](projects/常用电路元件/wiring-p02.svg) · [组合绘制规则](skills/test-wiring/references/projects.md#独立或组合绘制)
 
+配置引线组时，串联元件和其他行的网名可以共用横向空间。跨接元件只为它跨过的引线预留空间。左右直出引线组的竖向跨接按文字和接点净空计算管脚跨度，符号沿接线方向适应可用高度。如果跨接规格能放入串联元件的列宽，出图器将文字排在上下元件之间，共用同一列并按实际文字高度留净空。较长的横排规格可分行并利用跨接符号一侧的空位。可重排模块使用较紧凑的图符比例，端子间距仍按引线及文字所需的净空计算。
+
 `render` 根据扩展名出图。多页 SVG 使用 `wiring-p01.svg`、`wiring-p02.svg` 等文件名。SVG 文字以矢量轮廓输出，以保持显示一致，原文保存在图的描述元素中。
 
 首版使用 A4 横向、按工程指定图页排版。配件实物模板随实例放置，图页还可通过 `photo` 附一张说明照片。达到可读尺寸下限仍放不下时，校验会指出需要拆分的图页。同一工程中，标有同一网络名的端子属于同一个网络，适用于同页和跨页接线。`validate` 输出每个网络的完整成员。

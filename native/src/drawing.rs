@@ -194,6 +194,7 @@ impl Canvas {
 #[derive(Clone)]
 struct Caption {
     text: String,
+    second_line: String,
     parts: Vec<(String, u16)>,
     font: f32,
 }
@@ -216,6 +217,7 @@ impl Caption {
             }
             Self {
                 text: String::new(),
+                second_line: String::new(),
                 parts,
                 font,
             }
@@ -227,6 +229,7 @@ impl Caption {
                 .join(separator);
             Self {
                 text,
+                second_line: String::new(),
                 parts: Vec::new(),
                 font,
             }
@@ -255,7 +258,7 @@ impl Caption {
                 .sum::<f32>()
                 + 5.0 * (self.parts.len() - 1) as f32
         } else {
-            width(&self.text, self.font)
+            width(&self.text, self.font).max(width(&self.second_line, self.font))
         }
     }
 
@@ -638,7 +641,12 @@ fn captions<'a>(device: &'a Device, template: &'a Template) -> Result<(&'a str, 
     Ok((name, note))
 }
 
-fn component_caption(device: &Device, template: &Template, artwork_angle: u16) -> Result<Caption> {
+fn component_caption(
+    device: &Device,
+    template: &Template,
+    artwork_angle: u16,
+    stacked: bool,
+) -> Result<Caption> {
     let (name, note) = captions(device, template)?;
     let [reference_angle, name_angle, note_angle] = device.text_angles(artwork_angle);
     let station = device
@@ -646,6 +654,13 @@ fn component_caption(device: &Device, template: &Template, artwork_angle: u16) -
         .as_ref()
         .map(|station| format!("站号 {station}"))
         .unwrap_or_default();
+    if stacked && [reference_angle, name_angle, note_angle] == [0; 3] {
+        let mut caption =
+            Caption::fields(&[(&device.reference, 0), (name, 0)], " ", COMPONENT_FONT);
+        caption.second_line =
+            Caption::fields(&[(note, 0), (&station, 0)], " ", COMPONENT_FONT).text;
+        return Ok(caption);
+    }
     Ok(Caption::fields(
         &[
             (&device.reference, reference_angle),
@@ -683,7 +698,7 @@ impl<'a> Block<'a> {
             14.0,
         );
         let note = if compact_caption {
-            component_caption(device, template, 0)?
+            component_caption(device, template, 0, false)?
         } else if note_angle != 0 && !model.is_empty() {
             let station = device
                 .station
@@ -718,7 +733,7 @@ impl<'a> Block<'a> {
             let (name, component) = if let Some(link) = plan.inline.get(&key) {
                 let direction =
                     (!configured[side].is_empty()).then(|| lead_orientation(anchor.side));
-                let part = inline_part(plan, link, direction)?;
+                let part = inline_part(plan, link, direction, false)?;
                 let (device, _) = &plan.devices[link.device];
                 let net = plan.members.get(&format!("{}.{}", device.id, part.far.pin));
                 (net.map(String::as_str).unwrap_or(""), Some(part))
@@ -893,7 +908,14 @@ impl<'a> Block<'a> {
             let min = self.template.public["min_scale"]
                 .as_f64()
                 .context("模板缺少 min_scale")? as f32;
-            (0.95 * factor).max(min)
+            let nominal = if self.template.adjustable_pins
+                && self.group_sides[..2].iter().any(Option::is_some)
+            {
+                0.90
+            } else {
+                0.95
+            };
+            (nominal * factor).max(min)
         };
         for group in self.group_sides.iter().flatten() {
             scale = scale.max(group.minimum_scale()?);

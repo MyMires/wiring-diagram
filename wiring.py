@@ -748,6 +748,7 @@ class Caption:
     text: str
     parts: tuple = ()
     font: float = COMPONENT_FONT
+    second_line: str = ""
 
     @classmethod
     def fields(cls, fields, separator=" ", font=COMPONENT_FONT):
@@ -769,7 +770,7 @@ class Caption:
 
     def width(self):
         if not self.parts:
-            return width(self.text, self.font)
+            return max(width(self.text, self.font), width(self.second_line, self.font))
         return sum(self.part_size(value, angle)[0] for value, angle in self.parts) + 5 * (len(self.parts) - 1)
 
     def height(self):
@@ -827,17 +828,40 @@ class GroupLane:
     end: float
     extents: tuple
 
+    def depth(self, vertical, font):
+        label = font if vertical and not self.label_vertical else width(self.name, font, True)
+        return self.end + 5 + label
+
+
+SERIES_SLOT_PADDING = 12
+BRIDGE_SPAN_PADDING = 4
+MIN_BRIDGE_AXIS_RATIO = .65
+CAPTION_LINE_STEP = 12
+
+
+def part_axis_extent(part):
+    mid = (part.near[0] + part.far[0]) / 2
+    return 2 * max(mid, part.template.size[0] - mid) * COMPONENT_SCALE
+
+
+def vertical_caption_height(part):
+    if part.caption.parts:
+        return part.caption.height()
+    return COMPONENT_FONT + (CAPTION_LINE_STEP if part.caption.second_line else 0)
+
+
+def minimum_vertical_bridge_span(part):
+    return max(part_axis_extent(part) * MIN_BRIDGE_AXIS_RATIO,
+               vertical_caption_height(part)) + BRIDGE_SPAN_PADDING
+
 
 def group_part_size(part, vertical):
-    w, h = part.template.size
-    mid = (part.near[0] + part.far[0]) / 2
-    along = 2 * max(mid, w - mid) * COMPONENT_SCALE
-    cross = max(part.near[1], h - part.near[1]) * COMPONENT_SCALE
+    along = part_axis_extent(part)
+    cross = max(part.near[1], part.template.size[1] - part.near[1]) * COMPONENT_SCALE
     caption = part.caption.width()
     if vertical:
-        height = part.caption.height() if part.caption.parts else COMPONENT_FONT
-        return max(along, height) + 12, (cross, cross + 5 + caption)
-    return max(along, caption) + 12, (cross, cross + part.caption_depth())
+        return max(along, vertical_caption_height(part)) + SERIES_SLOT_PADDING, (cross, cross + 5 + caption)
+    return max(along, caption) + SERIES_SLOT_PADDING, (cross, cross + part.caption_depth())
 
 
 @dataclass
@@ -899,13 +923,11 @@ def layout_group_side(side, leads, groups, font, spacing, make_part, following_l
         extents = tuple(max([half] + [extents[i] for _, extents in sizes]) for i in range(2))
         lanes[index] = GroupLane(leads[index].anchor, leads[index].pin, name, label_vertical,
                                  parts, centers, end + 7, extents)
-        return end + 12 + (font if vertical and not label_vertical else label)
+        return lanes[index].depth(vertical, font)
 
     regular = [set_lane(i, lead.name, [lead.component] if lead.component else [], 20)
                for i, lead in enumerate(leads) if lead.pin not in selected]
-    limit = max(regular, default=14)
-    base = limit + 6
-    depth = limit
+    depth = max(regular, default=14)
     branches = []
     occupied = set()
     for runs, bridge in groups:
@@ -915,25 +937,66 @@ def layout_group_side(side, leads, groups, font, spacing, make_part, following_l
         occupied.update(interval)
         runs = [(pin, [make_part(part, (vertical, forward)) for part in parts], nodes[-1])
                 for pin, parts, nodes in runs]
+        start = 20
         end = None
         if bridge:
+            # Reserve space only for the leads that the bridge crosses.
+            crossed = lanes[min(indices):max(indices) + 1]
+            start = max(start, max((lane.depth(vertical, font) + 6 for lane in crossed
+                                    if lane is not None), default=0))
             link, stages = bridge
-            part = make_part(link, (not vertical, indices[1] > indices[0]))
+            part = make_part(link, (not vertical, indices[1] > indices[0]), stacked=not vertical)
             prefix = max(sum(group_part_size(p, vertical)[0] for p in parts[:stage])
                          for (_, parts, _), stage in zip(runs, stages, strict=True))
+            caption_shared = False
+            if not vertical and not part.caption.parts:
+                line = " ".join(filter(None, (part.caption.text, part.caption.second_line)))
+                line_width = width(line, COMPONENT_FONT)
+                caption_shared = all(stage < len(chain)
+                                     and line_width <= group_part_size(chain[stage], False)[0]
+                                     for (_, chain, _), stage in zip(runs, stages, strict=True))
+                if caption_shared:
+                    part.caption.text, part.caption.second_line = line, ""
             _, (before, after) = group_part_size(part, not vertical)
-            if side in ("left", "top"):
+            caption_left = caption_outward = False
+            end_padding = 4
+            if caption_shared:
+                caption_left = side == "left"
+                caption_outward = True
+                after = before
+                # Start the series column at the caption's leading edge.
+                end_padding = 5
+            elif not vertical and not part.caption.parts:
+                caption_width = after - before
+                inward_shift = max(0, caption_width + 4 - start)
+                can_use_inward = (prefix == 0 and all(lane is None for lane in crossed)
+                                  and inward_shift < caption_width - SERIES_SLOT_PADDING / 2)
+                if can_use_inward:
+                    start += inward_shift
+                    after = before
+                    caption_left = side == "right"
+                else:
+                    caption_left = side == "left"
+                    caption_outward = True
+                    # The following series slot already has half its padding before the artwork.
+                    end_padding -= SERIES_SLOT_PADDING / 2
+            elif side in ("left", "top"):
                 before, after = after, before
-            distance = base + prefix + before + 4
-            end = distance + after + 4
-            branches.append((part, indices, distance))
+            distance = start + prefix + before + 4
+            end = distance + after + end_padding
+            branches.append((part, indices, distance, caption_left, caption_outward, caption_shared))
         for lane, (index, (_, parts, name)) in enumerate(zip(indices, runs, strict=True)):
             boundary = (stages[lane], end) if bridge else None
-            depth = max(depth, set_lane(index, name, parts, base, boundary))
-    gaps = [max(spacing, a.extents[1] + b.extents[0] + 4) for a, b in zip(lanes, lanes[1:])]
-    for part, indices, _ in branches:
+            depth = max(depth, set_lane(index, name, parts, start, boundary))
+    compact_rows = not vertical and bool(branches)
+    row_padding = 2 if compact_rows else 4
+    gaps = [max(spacing, a.extents[1] + b.extents[0] + row_padding) for a, b in zip(lanes, lanes[1:])]
+    for part, indices, _, _, _, caption_shared in branches:
         first, last = sorted(indices)
-        minimum, _ = group_part_size(part, not vertical)
+        minimum = minimum_vertical_bridge_span(part) if compact_rows else group_part_size(part, False)[0]
+        if caption_shared:
+            minimum = max(minimum, lanes[first].extents[1] + lanes[last].extents[0]
+                          + vertical_caption_height(part) + BRIDGE_SPAN_PADDING)
         extra = max(0, minimum - sum(gaps[first:last])) / (last - first)
         for i in range(first, last):
             gaps[i] += extra
@@ -1007,8 +1070,10 @@ class DeviceBlock:
         return self.heading.height_beyond(19) + self.note.height_beyond(7)
 
     def scale(self, factor):
+        compact = self.template.adjustable_pins and ("left" in self.group_sides or "right" in self.group_sides)
+        nominal = .90 if compact else .95
         base = (max(.55, .75 * factor) if self.template.view == "photo"
-                else max(self.template.public["min_scale"], .95 * factor))
+                else max(self.template.public["min_scale"], nominal * factor))
         return max(base, max((group.minimum_scale() for group in self.group_sides.values()), default=0))
 
     def margins(self, scale):
@@ -1058,11 +1123,15 @@ def text_angles(device, angle):
     return (device.get(field, base) for field in ("reference_rotation", "name_rotation", "note_rotation"))
 
 
-def component_caption(device, template, angle):
+def component_caption(device, template, angle, stacked=False):
     name = device.get("name") or template.public["name"]
     note = device.get("note") or template.public["model"]
     station = f"站号 {device['station']}" if device.get("station") else ""
     reference_angle, name_angle, note_angle = text_angles(device, angle)
+    if stacked and not any((reference_angle, name_angle, note_angle)):
+        first = Caption.fields(((device["reference"], 0), (name, 0)))
+        first.second_line = Caption.fields(((note, 0), (station, 0))).text
+        return first
     return Caption.fields(((device["reference"], reference_angle), (name, name_angle), (note, note_angle), (station, 0)))
 
 
@@ -1234,7 +1303,8 @@ def draw_inline(page, component, start, elbow, rail, row, direction, color, has_
     return rail
 
 
-def draw_group_part(page, part, start, end, color):
+def draw_group_part(page, part, start, end, color, axis_scale=COMPONENT_SCALE,
+                    caption_left=False, caption_shift=0):
     x1, y1 = start
     x2, y2 = end
     vertical = x1 == x2
@@ -1248,15 +1318,16 @@ def draw_group_part(page, part, start, end, color):
     asset = transform_symbol(part.template.asset, (sw, sh), transform)
     mid = (part.near[0] + part.far[0]) / 2
     level = part.near[1]
-    origin = ((x1 + x2) / 2 - (a * mid + c * level - left) * COMPONENT_SCALE,
-              (y1 + y2) / 2 - (b * mid + d * level - top) * COMPONENT_SCALE)
+    sx, sy = (COMPONENT_SCALE, axis_scale) if vertical else (axis_scale, COMPONENT_SCALE)
+    origin = ((x1 + x2) / 2 - (a * mid + c * level - left) * sx,
+              (y1 + y2) / 2 - (b * mid + d * level - top) * sy)
     ox, oy = origin
-    box = pdf.Rect(ox, oy, ox + sw * COMPONENT_SCALE, oy + sh * COMPONENT_SCALE)
+    box = pdf.Rect(ox, oy, ox + sw * sx, oy + sh * sy)
 
     def anchor(pin):
         x, y, _ = pin
-        return (ox + (a * x + c * y - left) * COMPONENT_SCALE,
-                oy + (b * x + d * y - top) * COMPONENT_SCALE)
+        return (ox + (a * x + c * y - left) * sx,
+                oy + (b * x + d * y - top) * sy)
 
     page.draw_line(start, anchor(part.near), color=color, width=1.05)
     page.draw_line(anchor(part.far), end, color=color, width=1.05)
@@ -1269,7 +1340,12 @@ def draw_group_part(page, part, start, end, color):
         else:
             caption.draw(page, cx - caption.width() / 2, box.y1 + 3)
     elif vertical:
-        text(page, box.x1 + 5, cy, caption.text, COMPONENT_FONT, color=MUTED, center_y=True)
+        lines = (caption.text, caption.second_line) if caption.second_line else (caption.text,)
+        first_y = cy + caption_shift - CAPTION_LINE_STEP * (len(lines) - 1) / 2
+        label_x = box.x0 - 5 if caption_left else box.x1 + 5
+        for i, line in enumerate(lines):
+            text(page, label_x, first_y + i * CAPTION_LINE_STEP, line,
+                 COMPONENT_FONT, color=MUTED, right=caption_left, center_y=True)
     else:
         text(page, cx - caption.width() / 2, box.y1 + COMPONENT_BASELINE,
              caption.text, COMPONENT_FONT, color=MUTED)
@@ -1311,9 +1387,20 @@ def draw_group_side(page, group, box, scale, offset, font, color):
                     x -= width(lane.name, font, True) / 2
                 text(page, x, y, lane.name, font, color=color, mono=True,
                      right=side == "left", center_y=True)
-    for part, (a, b), distance in group.branches:
+    for part, (a, b), distance, caption_left, caption_outward, _ in group.branches:
         start, end = (point(offset + distance, positions[i]) for i in (a, b))
-        draw_group_part(page, part, start, end, color)
+        axis_scale = COMPONENT_SCALE
+        if not vertical:
+            span = abs(end[1] - start[1]) - BRIDGE_SPAN_PADDING
+            ratio = max(MIN_BRIDGE_AXIS_RATIO, min(1, span / part_axis_extent(part)))
+            axis_scale *= ratio
+        caption_shift = 0
+        if caption_outward:
+            upper = group.lanes[min(a, b)].extents[1]
+            lower = group.lanes[max(a, b)].extents[0]
+            room = max(0, (abs(end[1] - start[1]) - vertical_caption_height(part) - BRIDGE_SPAN_PADDING) / 2)
+            caption_shift = max(-room, min(room, (upper - lower) / 2))
+        draw_group_part(page, part, start, end, color, axis_scale, caption_left, caption_shift)
         for junction in (start, end):
             page.draw_circle(junction, 1.8, color=None, fill=color)
 
@@ -1450,12 +1537,12 @@ def compose(path):
               for role, value in data["colors"].items()}
     sheet_order = {sheet: i for i, sheet in enumerate(sheets)}
 
-    def make_part(link, direction):
+    def make_part(link, direction, stacked=False):
         ident, near_pin, far_pin = link
         template = templates[ident]
         near, far = template.anchors[near_pin], template.anchors[far_pin]
         angle = artwork_angle(near, far, *direction) if direction else 0
-        return InlinePart(template, near, far, component_caption(devices[ident], template, angle))
+        return InlinePart(template, near, far, component_caption(devices[ident], template, angle, stacked))
 
     document = pdf.open()
     try:
