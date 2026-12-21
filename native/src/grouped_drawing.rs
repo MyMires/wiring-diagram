@@ -21,6 +21,7 @@ pub(super) fn inline_part<'a>(
         near,
         far,
         caption: component_caption(device, template, angle, stacked)?,
+        scale_override: device.component_scale,
     })
 }
 
@@ -48,7 +49,7 @@ const CAPTION_LINE_STEP: f32 = 12.0;
 
 fn part_axis_extent(part: &InlinePart<'_>) -> f32 {
     let mid = (part.near.x + part.far.x) / 2.0;
-    2.0 * mid.max(part.template.size.0 - mid) * COMPONENT_SCALE
+    2.0 * mid.max(part.template.size.0 - mid) * part.scale()
 }
 
 fn vertical_caption_height(part: &InlinePart<'_>) -> f32 {
@@ -62,13 +63,18 @@ fn vertical_caption_height(part: &InlinePart<'_>) -> f32 {
 }
 
 fn minimum_vertical_bridge_span(part: &InlinePart<'_>) -> f32 {
-    (part_axis_extent(part) * MIN_BRIDGE_AXIS_RATIO).max(vertical_caption_height(part))
-        + BRIDGE_SPAN_PADDING
+    // An explicit scale reserves room for the full bridge instead of compressing its axis.
+    let ratio = if part.scale_override.is_some() {
+        1.0
+    } else {
+        MIN_BRIDGE_AXIS_RATIO
+    };
+    (part_axis_extent(part) * ratio).max(vertical_caption_height(part)) + BRIDGE_SPAN_PADDING
 }
 
 fn part_size(part: &InlinePart<'_>, vertical: bool) -> (f32, Point) {
     let along = part_axis_extent(part);
-    let cross = part.near.y.max(part.template.size.1 - part.near.y) * COMPONENT_SCALE;
+    let cross = part.near.y.max(part.template.size.1 - part.near.y) * part.scale();
     let caption = part.caption.width();
     if vertical {
         (
@@ -490,7 +496,7 @@ impl<'a> GroupSide<'a> {
                     part,
                     point(near, row),
                     point(far, row),
-                    COMPONENT_SCALE,
+                    part.scale(),
                     (false, 0.0),
                     color,
                 )?;
@@ -536,13 +542,13 @@ impl<'a> GroupSide<'a> {
             let [start, end] = branch
                 .lanes
                 .map(|i| point(offset + branch.distance, positions[i]));
-            let axis_scale = if vertical {
-                COMPONENT_SCALE
+            let axis_scale = if vertical || branch.part.scale_override.is_some() {
+                branch.part.scale()
             } else {
                 let span = (end.1 - start.1).abs() - BRIDGE_SPAN_PADDING;
                 let ratio =
                     (span / part_axis_extent(&branch.part)).clamp(MIN_BRIDGE_AXIS_RATIO, 1.0);
-                COMPONENT_SCALE * ratio
+                branch.part.scale() * ratio
             };
             let caption_shift = if branch.caption_outward {
                 let [a, b] = branch.lanes;
@@ -603,10 +609,11 @@ fn draw_part(
     let (w, h) = part.template.size;
     let (center_x, center_y) = ((start.0 + end.0) / 2.0, (start.1 + end.1) / 2.0);
     let mid = (part.near.x + part.far.x) / 2.0;
+    let scale = part.scale();
     let (sx, sy) = if vertical {
-        (COMPONENT_SCALE, axis_scale)
+        (scale, axis_scale)
     } else {
-        (axis_scale, COMPONENT_SCALE)
+        (axis_scale, scale)
     };
     let (x, y) = (
         center_x - (a * mid + c * part.near.y) * sx,
@@ -628,7 +635,7 @@ fn draw_part(
     page.terminal_wires(&artwork.terminal_leads, position, color);
     let caption = &part.caption;
     if vertical {
-        let right = x + (a * w + c * h).max(0.0) * COMPONENT_SCALE;
+        let right = x + (a * w + c * h).max(0.0) * scale;
         if caption.has_rotation() {
             caption.draw(
                 page,
@@ -641,10 +648,7 @@ fn draw_part(
             let first_y =
                 center_y + caption_shift - CAPTION_LINE_STEP * (lines.len() - 1) as f32 / 2.0;
             let (label_x, align) = if caption_left {
-                (
-                    x + (a * w + c * h).min(0.0) * COMPONENT_SCALE - 5.0,
-                    Align::End,
-                )
+                (x + (a * w + c * h).min(0.0) * scale - 5.0, Align::End)
             } else {
                 (right + 5.0, Align::Start)
             };
@@ -656,7 +660,7 @@ fn draw_part(
             }
         }
     } else {
-        let bottom = y + (b * w + d * h).max(0.0) * COMPONENT_SCALE;
+        let bottom = y + (b * w + d * h).max(0.0) * scale;
         if caption.has_rotation() {
             caption.draw(
                 page,
@@ -679,6 +683,33 @@ fn draw_part(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn explicit_scale_is_applied_to_series_and_bridge_artwork() -> Result<()> {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../projects");
+        for (file, id) in [
+            ("模块接元件/气阀检测串联/project.json", "r1"),
+            ("zhongsheng-voltage/project-feedback-filter.json", "c1"),
+        ] {
+            let original = crate::project::load(&root.join(file))?;
+            let mut project: serde_json::Value =
+                serde_json::from_slice(&fs::read(root.join(file))?)?;
+            let component = project["instances"]
+                .as_array_mut()
+                .unwrap()
+                .iter_mut()
+                .find(|device| device["id"] == id)
+                .context("缺少组合元件")?;
+            component["component_scale"] = serde_json::json!(0.6);
+            let input = tempfile::NamedTempFile::new()?;
+            fs::write(input.path(), serde_json::to_vec(&project)?)?;
+            let scaled = crate::project::load(input.path())?;
+            assert_eq!(original.nets, scaled.nets);
+            let pages = compose(&scaled)?;
+            assert!(pages[0].svg.contains("scale(0.6 0.6)"), "{file}");
+        }
+        Ok(())
+    }
 
     #[test]
     fn vertical_bridge_can_fit_existing_rows_by_shortening_its_symbol() -> Result<()> {

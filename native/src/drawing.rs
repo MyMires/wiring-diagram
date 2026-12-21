@@ -333,16 +333,21 @@ struct InlinePart<'a> {
     near: &'a Anchor,
     far: &'a Anchor,
     caption: Caption,
+    scale_override: Option<f32>,
 }
 
 impl InlinePart<'_> {
+    fn scale(&self) -> f32 {
+        self.scale_override.unwrap_or(COMPONENT_SCALE)
+    }
+
     fn width(&self) -> f32 {
-        (self.template.size.0 * COMPONENT_SCALE).max(self.caption.width() + 6.0)
+        (self.template.size.0 * self.scale()).max(self.caption.width() + 6.0)
     }
 
     fn extents(&self) -> Point {
-        let above = self.near.y * COMPONENT_SCALE;
-        let below = self.template.size.1 * COMPONENT_SCALE - above + self.caption_depth();
+        let above = self.near.y * self.scale();
+        let below = self.template.size.1 * self.scale() - above + self.caption_depth();
         (above, below)
     }
 
@@ -1174,13 +1179,14 @@ fn draw_inline(
     let flipped = (component.far.x - component.near.x) * direction < 0.0;
     let (w, h) = component.template.size;
     let middle = (component.near.x + component.far.x) / 2.0;
+    let scale = component.scale();
     let frame = Box2 {
-        x: center - (if flipped { w - middle } else { middle }) * COMPONENT_SCALE,
-        y: row - component.near.y * COMPONENT_SCALE,
-        w: w * COMPONENT_SCALE,
-        h: h * COMPONENT_SCALE,
+        x: center - (if flipped { w - middle } else { middle }) * scale,
+        y: row - component.near.y * scale,
+        w: w * scale,
+        h: h * scale,
     };
-    let half = (component.far.x - component.near.x).abs() * COMPONENT_SCALE / 2.0;
+    let half = (component.far.x - component.near.x).abs() * scale / 2.0;
     page.wire(start, elbow, (rail, row), color);
     page.line(
         (rail, row),
@@ -1188,13 +1194,13 @@ fn draw_inline(
         color,
         WIRE_WIDTH,
     );
-    page.symbol(frame, COMPONENT_SCALE, &artwork.svg, flipped)?;
+    page.symbol(frame, scale, &artwork.svg, flipped)?;
     page.terminal_wires(
         &artwork.terminal_leads,
         |(x, y)| {
             (
-                frame.x + (if flipped { w - x } else { x }) * COMPONENT_SCALE,
-                frame.y + y * COMPONENT_SCALE,
+                frame.x + (if flipped { w - x } else { x }) * scale,
+                frame.y + y * scale,
             )
         },
         color,
@@ -1942,6 +1948,7 @@ mod tests {
                 near: anchor,
                 far: &template.anchors[far],
                 caption: Caption::fields(&[("R1 电阻 1 kΩ", 0)], " ", COMPONENT_FONT),
+                scale_override: None,
             }),
         };
         let leads = [ordinary(), attached(), ordinary(), attached()];

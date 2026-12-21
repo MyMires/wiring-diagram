@@ -41,11 +41,11 @@ CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUSTFLAGS="-C target-feature=+crt-static" \
 
 ## 工具版本
 
-当前源码版本为 `0.6.0`，新增中盛电压采集模块第 2 版，支持三种采集模式，并可同时标注通道数、量程和站号。
+当前源码版本为 `0.6.0`。支持项目级及实例级样式、自动拉开管脚间距并优先直出，以及串联和跨接元件的符号缩放。中盛电压采集模块第 2 版支持电压、电流和混合采集，可同时标注通道数、量程和站号。
 
 工具版本采用 `主版本.次版本.修订号`。发布时同步更新 `wiring_version.py`、`native/Cargo.toml` 和锁文件。重新构建后，核对源码版和 Windows 版的 `--version`、EXE 文件属性及代表性工程出图。Git 标签 `v<版本号>` 指向已经验证的发布提交。[源码版本](wiring_version.py) · [原生构建配置](native/Cargo.toml)
 
-当前工具读取 v1 和 v2 工程 JSON。引线组、实例旋转、尺寸和管脚间距，以及器件文字和网名旋转配置使用 `"version": 2`。`型号@版本` 选定器件模板版本。[工程格式](skills/test-wiring/references/projects.md) · [模板格式](skills/test-wiring/references/templates.md)
+当前工具读取 v1 和 v2 工程 JSON。模块与网名样式、引线组、组合元件缩放、实例旋转、尺寸及管脚间距等配置使用 `"version": 2`。`型号@版本` 选定器件模板版本。[工程格式](skills/test-wiring/references/projects.md) · [模板格式](skills/test-wiring/references/templates.md)
 
 ## 器件库
 
@@ -73,6 +73,7 @@ CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUSTFLAGS="-C target-feature=+crt-static" \
 - 行程开关与中间继电器工程展示重复开关和多组转换触点。中间继电器可用 `has_nc` 选择转换触点或常开触点。[S2、S3 串接工程](projects/limit-switch/project.json) · [四组触点工程](projects/中间继电器/project.json) · [四组触点接线图](projects/中间继电器/wiring.svg) · [中间继电器配置](library/中间继电器/1/README.md)
 - 气阀控制和治具供电工程展示组合线路及其可配置的开关位号。[气阀控制工程](projects/air-valve-control/project.json) · [治具供电工程](projects/治具供电/project.json) · [治具供电接线图](projects/治具供电/wiring.svg)
 - 常用电路元件工程展示独立符号及串画到继电器引线上的功率电阻。在元件实例填写 `inline_at` 选择组合端子，接线仍由 `nets` 定义。[工程](projects/常用电路元件/project.json) · [继电器与功率电阻接线](projects/常用电路元件/wiring-p01.svg) · [元件符号一览](projects/常用电路元件/wiring-p02.svg) · [组合绘制规则](skills/test-wiring/references/projects.md#独立或组合绘制)
+- 串联和跨接元件可用 `component_scale` 设置符号比例。气阀控制示例对照默认 40% 与显式 60% 的电阻本体，外接导线保持等宽。[工程 JSON](projects/模块接元件/气阀检测串联/project-60.json) · [尺寸对照](projects/模块接元件/气阀检测串联/元件尺寸对照.svg) · [六种元件接线](projects/模块接元件/常用元件等宽接线/wiring.svg)
 
 可重排模块优先让引线从端子直出。出图器根据网名标签、串联元件和跨接元件的净空自动拉开管脚，无需为普通引线配置引线组。固定模板在原有间距足够时也可直出。[管脚间距与直出](skills/test-wiring/references/projects.md#调整符号尺寸和管脚间距)
 

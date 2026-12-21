@@ -263,6 +263,8 @@ pub struct Device {
     pub note: String,
     pub station: Option<String>,
     pub inline_at: Option<String>,
+    #[serde(default, deserialize_with = "present")]
+    pub component_scale: Option<f32>,
     #[serde(rename = "module_style", default, deserialize_with = "present")]
     module_style_spec: Option<Value>,
     #[serde(skip)]
@@ -461,6 +463,18 @@ pub fn load(path: &Path) -> Result<Plan> {
             device.rotation == 0 || device.inline_at.is_none(),
             "inline_at 元件的方向由引线决定"
         );
+        if let Some(scale) = device.component_scale {
+            ensure!(
+                project.version == 2,
+                "{} 的 component_scale 需要工程版本 2",
+                device.reference
+            );
+            ensure!(
+                scale.is_finite() && scale > 0.0,
+                "{} 的 component_scale 应为有限正数",
+                device.reference
+            );
+        }
         ensure!(
             project.version == 2 || device.module_style_spec.is_none(),
             "{} 的 module_style 需要工程版本 2",
@@ -663,6 +677,15 @@ pub fn load(path: &Path) -> Result<Plan> {
         &legacy_endpoints,
         &external_nets,
     )?;
+    for (index, (device, _)) in plan.devices.iter().enumerate() {
+        ensure!(
+            device.component_scale.is_none()
+                || device.inline_at.is_some()
+                || plan.grouped_devices.contains(&index),
+            "{} 的 component_scale 仅适用于串联或跨接元件",
+            device.reference
+        );
+    }
     if plan.external != plan.internal {
         for &index in &plan.grouped_devices {
             let (device, template) = &mut plan.devices[index];

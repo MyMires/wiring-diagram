@@ -58,6 +58,7 @@ FIELDS = ("name", "reference", "note")
 INSTANCE_FIELDS = {
     *FIELDS, "id", "sheet", "template", "view", "parameters", "layout", "rotation",
     "note_rotation", "reference_rotation", "name_rotation", "text_rotation", "station", "inline_at", "module_style",
+    "component_scale",
 }
 MODULE_GAP = 12
 COMPONENT_SCALE = .4
@@ -681,6 +682,11 @@ def project_data(path):
                     f"{device['reference']} 的 {field} 应为 0、90、180 或 270")
             require(not angle or data["version"] == 2, f"{field} 需要工程版本 2")
         require(not device.get("rotation") or device.get("inline_at") is None, "inline_at 元件的方向由引线决定")
+        if "component_scale" in device:
+            scale = device["component_scale"]
+            require(data["version"] == 2, f"{device['reference']} 的 component_scale 需要工程版本 2")
+            require(type(scale) in (int, float) and 0 < scale <= 3.4028234663852886e38,
+                    f"{device['reference']} 的 component_scale 应为有限正数")
         require(data["version"] == 2 or "module_style" not in device, f"{device['reference']} 的 module_style 需要工程版本 2")
         override = read_module_style(device.get("module_style", {}), f"{device['reference']} 的 module_style")
         require(not override.get("title") or templates[ident].component_anchors() is None,
@@ -754,6 +760,9 @@ def project_data(path):
         inline.setdefault(host_id, {})[host_pin] = (ident, near, far)
     groups, placed = load_lead_groups(data.get("lead_groups", []), instances, templates,
                                       members, nets, legacy_endpoints, inline)
+    for ident, device in instances.items():
+        require("component_scale" not in device or device.get("inline_at") is not None or ident in placed,
+                f"{device['reference']} 的 component_scale 仅适用于串联或跨接元件")
     if data["colors"]["external"] != data["colors"]["internal"]:
         for ident in placed:
             device = instances[ident]
@@ -910,13 +919,18 @@ class InlinePart:
     near: tuple
     far: tuple
     caption: Caption
+    scale_override: float | None = None
+
+    @property
+    def scale(self):
+        return self.scale_override if self.scale_override is not None else COMPONENT_SCALE
 
     def width(self):
-        return max(self.template.size[0] * COMPONENT_SCALE, self.caption.width() + 6)
+        return max(self.template.size[0] * self.scale, self.caption.width() + 6)
 
     def extents(self):
-        above = self.near[1] * COMPONENT_SCALE
-        below = self.template.size[1] * COMPONENT_SCALE - above + self.caption_depth()
+        above = self.near[1] * self.scale
+        below = self.template.size[1] * self.scale - above + self.caption_depth()
         return above, below
 
     def caption_depth(self):
@@ -1040,7 +1054,7 @@ CAPTION_LINE_STEP = 12
 
 def part_axis_extent(part):
     mid = (part.near[0] + part.far[0]) / 2
-    return 2 * max(mid, part.template.size[0] - mid) * COMPONENT_SCALE
+    return 2 * max(mid, part.template.size[0] - mid) * part.scale
 
 
 def vertical_caption_height(part):
@@ -1050,13 +1064,15 @@ def vertical_caption_height(part):
 
 
 def minimum_vertical_bridge_span(part):
-    return max(part_axis_extent(part) * MIN_BRIDGE_AXIS_RATIO,
+    # An explicit scale reserves room for the full bridge instead of compressing its axis.
+    ratio = 1 if part.scale_override is not None else MIN_BRIDGE_AXIS_RATIO
+    return max(part_axis_extent(part) * ratio,
                vertical_caption_height(part)) + BRIDGE_SPAN_PADDING
 
 
 def group_part_size(part, vertical):
     along = part_axis_extent(part)
-    cross = max(part.near[1], part.template.size[1] - part.near[1]) * COMPONENT_SCALE
+    cross = max(part.near[1], part.template.size[1] - part.near[1]) * part.scale
     caption = part.caption.width()
     if vertical:
         return max(along, vertical_caption_height(part)) + SERIES_SLOT_PADDING, (cross, cross + 5 + caption)
@@ -1576,7 +1592,7 @@ def draw_inline(page, component, start, elbow, rail, row, direction, color, has_
     clearance, span = column
     center = rail + direction * (clearance + span / 2)
     flipped = (component.far[0] - component.near[0]) * direction < 0
-    scale = COMPONENT_SCALE
+    scale = component.scale
     w, h = template.size
     mid = (component.near[0] + component.far[0]) / 2
     x0 = center - (w - mid if flipped else mid) * scale
@@ -1601,7 +1617,7 @@ def draw_inline(page, component, start, elbow, rail, row, direction, color, has_
     return rail
 
 
-def draw_group_part(page, part, start, end, color, axis_scale=COMPONENT_SCALE,
+def draw_group_part(page, part, start, end, color, axis_scale=None,
                     caption_left=False, caption_shift=0):
     x1, y1 = start
     x2, y2 = end
@@ -1617,7 +1633,9 @@ def draw_group_part(page, part, start, end, color, axis_scale=COMPONENT_SCALE,
     asset = transform_symbol(asset, (sw, sh), transform)
     mid = (part.near[0] + part.far[0]) / 2
     level = part.near[1]
-    sx, sy = (COMPONENT_SCALE, axis_scale) if vertical else (axis_scale, COMPONENT_SCALE)
+    if axis_scale is None:
+        axis_scale = part.scale
+    sx, sy = (part.scale, axis_scale) if vertical else (axis_scale, part.scale)
     origin = ((x1 + x2) / 2 - (a * mid + c * level - left) * sx,
               (y1 + y2) / 2 - (b * mid + d * level - top) * sy)
     ox, oy = origin
@@ -1692,8 +1710,8 @@ def draw_group_side(page, group, box, scale, offset, font, color):
                      right=side == "left", center_y=True)
     for part, (a, b), distance, caption_left, caption_outward, _ in group.branches:
         start, end = (point(offset + distance, positions[i]) for i in (a, b))
-        axis_scale = COMPONENT_SCALE
-        if not vertical:
+        axis_scale = part.scale
+        if not vertical and part.scale_override is None:
             span = abs(end[1] - start[1]) - BRIDGE_SPAN_PADDING
             ratio = max(MIN_BRIDGE_AXIS_RATIO, min(1, span / part_axis_extent(part)))
             axis_scale *= ratio
@@ -1870,7 +1888,9 @@ def compose(path):
         template = templates[ident]
         near, far = template.anchors[near_pin], template.anchors[far_pin]
         angle = artwork_angle(near, far, *direction) if direction else 0
-        return InlinePart(template, near, far, component_caption(devices[ident], template, angle, stacked))
+        device = devices[ident]
+        return InlinePart(template, near, far, component_caption(device, template, angle, stacked),
+                          device.get("component_scale"))
 
     document = pdf.open()
     try:
