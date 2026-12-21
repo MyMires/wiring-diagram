@@ -86,8 +86,160 @@ pub struct SymbolLayout {
 }
 
 pub type PinClearance<'a> = (&'a str, &'a str, f32);
+pub type TerminalLead = [(f32, f32); 2];
+
+pub struct MountedSymbol {
+    pub svg: String,
+    pub terminal_leads: Vec<TerminalLead>,
+}
 
 impl Template {
+    pub fn mounted_symbol(&self, wired: impl Fn(&str) -> bool) -> Result<MountedSymbol> {
+        let Asset::Symbol(svg) = &self.asset else {
+            bail!("组合元件缺少符号");
+        };
+        let mut root = Element::parse(svg.as_bytes())?;
+        let mut pins = HashSet::new();
+        walk(&mut root, &mut |node| {
+            if node
+                .attributes
+                .get("data-port")
+                .is_some_and(|pin| wired(pin))
+            {
+                pins.insert(point(coordinate(node, "cx")?, coordinate(node, "cy")?));
+            }
+            Ok(())
+        })?;
+        let mut terminal_leads = Vec::new();
+        extract_terminal_leads(&mut root, &pins, &wired, &mut terminal_leads)?;
+        let (w, h) = self.size;
+        for (x, y) in terminal_leads.iter_mut().flatten() {
+            (*x, *y) = match self.rotation {
+                90 => (w - *y, *x),
+                180 => (w - *x, h - *y),
+                270 => (*y, h - *x),
+                _ => (*x, *y),
+            };
+        }
+        let mut artwork = Vec::new();
+        root.write_with_config(
+            &mut artwork,
+            xmltree::EmitterConfig::new().write_document_declaration(false),
+        )?;
+        Ok(MountedSymbol {
+            svg: String::from_utf8(artwork)?,
+            terminal_leads,
+        })
+    }
+
+    pub fn apply_module_style(&mut self, style: &crate::project::ModuleStyle) -> Result<()> {
+        use crate::project::ModuleShape;
+
+        let Asset::Symbol(svg) = &mut self.asset else {
+            return Ok(());
+        };
+        if !style.has_body() {
+            return Ok(());
+        }
+        let mut root = Element::parse(svg.as_bytes())?;
+        let position = if self.public["module_body"] == true || self.adjustable_pins {
+            root.children.iter().position(|child| {
+                child
+                    .as_element()
+                    .is_some_and(|element| element.name == "rect")
+            })
+        } else {
+            None
+        };
+        let mut body = match position {
+            Some(index) => root.children.remove(index).as_element().unwrap().clone(),
+            None => {
+                let mut element = Element::new("rect");
+                element.attributes.extend([
+                    ("x".into(), "0".into()),
+                    ("y".into(), "0".into()),
+                    ("width".into(), self.size.0.to_string()),
+                    ("height".into(), self.size.1.to_string()),
+                    ("fill".into(), "none".into()),
+                    ("stroke".into(), "#6a879b".into()),
+                ]);
+                element
+            }
+        };
+        let (x, y, w, h) = (
+            coordinate(&body, "x")?,
+            coordinate(&body, "y")?,
+            coordinate(&body, "width")?,
+            coordinate(&body, "height")?,
+        );
+        if style.shape == Some(ModuleShape::Rect) {
+            body.attributes.insert("rx".into(), "0".into());
+            body.attributes.remove("ry");
+        } else if style.shape == Some(ModuleShape::RoundedRect) || style.body.radius.is_some() {
+            let mut limit = w.min(h) / 2.0;
+            walk(&mut root, &mut |element| {
+                if element.name == "line" {
+                    for (a, b) in [("x1", "y1"), ("x2", "y2")] {
+                        let (px, py) = (coordinate(element, a)?, coordinate(element, b)?);
+                        if (x..=x + w).contains(&px)
+                            && ((py - y).abs().min((py - y - h).abs()) < 0.001)
+                        {
+                            limit = limit.min(px - x).min(x + w - px);
+                        }
+                        if (y..=y + h).contains(&py)
+                            && ((px - x).abs().min((px - x - w).abs()) < 0.001)
+                        {
+                            limit = limit.min(py - y).min(y + h - py);
+                        }
+                    }
+                }
+                Ok(())
+            })?;
+            let radius = style.body.radius.unwrap_or(5.0).min(limit);
+            body.attributes.insert("rx".into(), radius.to_string());
+            body.attributes.remove("ry");
+        }
+        for (field, value) in [("fill", &style.body.fill), ("stroke", &style.body.stroke)] {
+            if let Some(value) = value {
+                body.attributes.insert(field.into(), value.clone());
+            }
+        }
+        if let Some(width) = style.body.stroke_width {
+            let width = width.min(w.min(h) / 2.0);
+            body.attributes
+                .insert("stroke-width".into(), width.to_string());
+            if body
+                .attributes
+                .get("stroke")
+                .is_none_or(|stroke| stroke != "none")
+            {
+                let inset = width / 2.0;
+                for (field, value) in [
+                    ("x", x + inset),
+                    ("y", y + inset),
+                    ("width", w - width),
+                    ("height", h - width),
+                ] {
+                    body.attributes.insert(field.into(), value.to_string());
+                }
+                for field in ["rx", "ry"] {
+                    if let Some(radius) = body.attributes.get_mut(field) {
+                        *radius = (radius.parse::<f32>()? - inset).max(0.0).to_string();
+                    }
+                }
+            }
+        }
+        root.children
+            .insert(position.unwrap_or(0), XMLNode::Element(body));
+        let mut result = Vec::new();
+        root.write_with_config(
+            &mut result,
+            xmltree::EmitterConfig::new().write_document_declaration(false),
+        )?;
+        *svg = String::from_utf8(result)?;
+        Ok(())
+    }
+
     pub fn rotate(&mut self, rotation: u16) {
         let (w, h) = self.size;
         let (a, b, c, d, e, f) = match rotation {
@@ -130,6 +282,13 @@ impl Template {
             (Side::Right, Side::Left) if b.x < a.x => Some([1, 0]),
             _ => None,
         }
+    }
+
+    pub fn has_component_terminals(&self) -> bool {
+        self.component_anchors().is_some()
+            || (matches!(self.rotation, 90 | 270)
+                && matches!(&self.anchors[..], [a, b] if a.x == b.x && a.y != b.y
+                    && matches!((a.side, b.side), (Side::Top, Side::Bottom) | (Side::Bottom, Side::Top))))
     }
 }
 
@@ -303,7 +462,11 @@ pub fn load_with_layout(
     let folder = dir.path().join(version);
     let mut public = read(folder.join("part.json"))?;
     ensure!(
-        public["id"] == model && public["version"].to_string() == version,
+        public["id"] == model
+            && serde_json::from_str::<u64>(version)
+                .ok()
+                .zip(public["version"].as_u64())
+                .is_some_and(|(expected, actual)| expected == actual),
         "模板 ID 或版本与目录不一致 {identity}"
     );
     let mut ports = HashMap::new();
@@ -469,34 +632,33 @@ pub fn load_with_layout(
         };
         let mut active_layout = &layout;
         let mut active_symbol = symbol;
-        if let Some(alternate) = layout.get("variant").filter(|_| !generated) {
-            if matches_parameters(&alternate["when"], &counts)? {
-                active_layout = alternate;
-                active_symbol = asset_path(&folder, string(alternate, "symbol")?)?;
-                for field in ["min_scale", "name"] {
-                    if let Some(value) = alternate.get(field) {
-                        public[field] = value.clone();
-                    }
+        if let Some(alternate) = layout.get("variant").filter(|_| !generated)
+            && matches_parameters(&alternate["when"], &counts)?
+        {
+            active_layout = alternate;
+            active_symbol = asset_path(&folder, string(alternate, "symbol")?)?;
+            for field in ["min_scale", "name"] {
+                if let Some(value) = alternate.get(field) {
+                    public[field] = value.clone();
                 }
-                if let Some(omitted) = alternate.get("omit_ports") {
-                    for value in omitted.as_array().context("备用图符省略端子应为数组")?
-                    {
-                        let pin = value.as_str().context("省略端子应为文本")?;
-                        ensure!(
-                            ports.remove(pin).is_some(),
-                            "备用图符省略的端子未定义或重复 {pin}"
-                        );
-                    }
-                }
-                for port in array(alternate, "ports")? {
-                    let pin = string(port, "id")?;
+            }
+            if let Some(omitted) = alternate.get("omit_ports") {
+                for value in omitted.as_array().context("备用图符省略端子应为数组")? {
+                    let pin = value.as_str().context("省略端子应为文本")?;
                     ensure!(
-                        is_pin(pin) && ports.insert(pin.to_owned(), port.clone()).is_none(),
-                        "端子 {pin:?} 无效或重复"
+                        ports.remove(pin).is_some(),
+                        "备用图符省略的端子未定义或重复 {pin}"
                     );
                 }
-                required_variant_pins.extend(ports.keys().cloned());
             }
+            for port in array(alternate, "ports")? {
+                let pin = string(port, "id")?;
+                ensure!(
+                    is_pin(pin) && ports.insert(pin.to_owned(), port.clone()).is_none(),
+                    "端子 {pin:?} 无效或重复"
+                );
+            }
+            required_variant_pins.extend(ports.keys().cloned());
         }
         public["model"] = json!(layout_model(active_layout, &counts)?);
         if generated {
@@ -574,11 +736,11 @@ pub fn load_with_layout(
     walk(&mut root, &mut |element| {
         if element.name == "line" {
             for (x, y) in [("x1", "y1"), ("x2", "y2")] {
-                if let (Some(x), Some(y)) = (element.attributes.get(x), element.attributes.get(y)) {
-                    if points.contains(&point(x.parse()?, y.parse()?)) {
-                        element.attributes.insert("stroke".into(), color.into());
-                        break;
-                    }
+                if let (Some(x), Some(y)) = (element.attributes.get(x), element.attributes.get(y))
+                    && points.contains(&point(x.parse()?, y.parse()?))
+                {
+                    element.attributes.insert("stroke".into(), color.into());
+                    break;
                 }
             }
         }
@@ -648,6 +810,43 @@ fn attribute<'a>(element: &'a Element, name: &str) -> Result<&'a str> {
 
 fn coordinate(element: &Element, name: &str) -> Result<f32> {
     Ok(attribute(element, name)?.parse()?)
+}
+
+fn extract_terminal_leads(
+    element: &mut Element,
+    pins: &HashSet<(u32, u32)>,
+    wired: &impl Fn(&str) -> bool,
+    leads: &mut Vec<TerminalLead>,
+) -> Result<()> {
+    for mut node in std::mem::take(&mut element.children) {
+        if let XMLNode::Element(child) = &mut node {
+            if child
+                .attributes
+                .get("data-port")
+                .is_some_and(|pin| wired(pin))
+            {
+                continue;
+            }
+            if child.name == "line" {
+                let mut ends = [
+                    (coordinate(child, "x1")?, coordinate(child, "y1")?),
+                    (coordinate(child, "x2")?, coordinate(child, "y2")?),
+                ];
+                if pins.contains(&point(ends[0].0, ends[0].1)) {
+                    leads.push(ends);
+                    continue;
+                }
+                if pins.contains(&point(ends[1].0, ends[1].1)) {
+                    ends.swap(0, 1);
+                    leads.push(ends);
+                    continue;
+                }
+            }
+            extract_terminal_leads(child, pins, wired, leads)?;
+        }
+        element.children.push(node);
+    }
+    Ok(())
 }
 
 fn symbol_size(root: &Element) -> Result<(f32, f32)> {
@@ -924,10 +1123,10 @@ fn channel_symbol(
         let left = side == "left";
         let mut y = first_y;
         for section in sections.as_array().context("端子分组应为数组")? {
-            if let Some(when) = section.get("when") {
-                if !matches_parameters(when, counts)? {
-                    continue;
-                }
+            if let Some(when) = section.get("when")
+                && !matches_parameters(when, counts)?
+            {
+                continue;
             }
             let labels = array(section, "pins")?
                 .iter()
@@ -1069,6 +1268,61 @@ fn channel_symbol(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mounted_resistor_preserves_body_and_exposes_terminal_leads() -> Result<()> {
+        let template = load("电阻@1", None, None, "#1c5c94")?;
+        let mounted = template.mounted_symbol(|_| true)?;
+        assert_eq!(
+            mounted.terminal_leads,
+            [[(5.0, 22.0), (34.0, 22.0)], [(99.0, 22.0), (70.0, 22.0)]]
+        );
+        assert!(mounted.svg.contains("<rect"));
+        assert!(!mounted.svg.contains("<line"));
+        assert!(!mounted.svg.contains("data-port"));
+        let Asset::Symbol(standalone) = template.asset else {
+            unreachable!()
+        };
+        assert!(standalone.contains("data-port") && standalone.contains("<line"));
+        Ok(())
+    }
+
+    #[test]
+    fn connected_terminals_are_extracted_for_polarized_and_rotated_symbols() -> Result<()> {
+        for (model, parameters) in [
+            ("保险丝@1", None),
+            ("电感@1", None),
+            ("二极管@1", None),
+            ("二极管@1", Some(json!({"kind":"led"}))),
+            ("电容@1", Some(json!({"polarized":true}))),
+            ("按钮@1", Some(json!({"contact":"NC"}))),
+        ] {
+            let mut template = load(model, None, parameters.as_ref(), "#1c5c94")?;
+            template.rotate(90);
+            assert!(template.has_component_terminals());
+            let artwork = template.mounted_symbol(|_| true)?;
+            assert_eq!(artwork.terminal_leads.len(), 2, "{model}");
+            assert!(
+                artwork.terminal_leads.iter().all(|[a, b]| a.0 == b.0),
+                "{model}"
+            );
+            for anchor in &template.anchors {
+                assert!(
+                    artwork
+                        .terminal_leads
+                        .iter()
+                        .flatten()
+                        .any(|&(x, y)| (x, y) == (anchor.x, anchor.y)),
+                    "{model}"
+                );
+            }
+            let first = &template.anchors[0].pin;
+            let partial = template.mounted_symbol(|pin| pin == first)?;
+            assert_eq!(partial.terminal_leads.len(), 1, "{model}");
+            assert!(partial.svg.contains("data-port"), "{model}");
+        }
+        Ok(())
+    }
 
     #[test]
     fn static_symbol_variants_keep_the_old_names_and_terminals() -> Result<()> {

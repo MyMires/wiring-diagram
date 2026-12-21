@@ -1,0 +1,55 @@
+{
+  "version": 2,
+  "title": "模块与测试网络默认样式",
+  "sheets": [
+    {
+      "id": "P01",
+      "title": "开关电源与测试网络"
+    }
+  ],
+  "instances": [
+    {
+      "id": "power",
+      "template": "开关电源@1",
+      "reference": "PS1",
+      "sheet": "P01"
+    }
+  ],
+  "nets": [
+    {
+      "name": "市电-220V-L",
+      "members": [
+        "power.L"
+      ],
+      "external": true
+    },
+    {
+      "name": "市电-220V-N",
+      "members": [
+        "power.N"
+      ],
+      "external": true
+    },
+    {
+      "name": "市电-220V-PE",
+      "members": [
+        "power.PE"
+      ],
+      "external": true
+    },
+    {
+      "name": "NetP8_1(TPB92)",
+      "members": [
+        "power.+V"
+      ],
+      "external": true
+    },
+    {
+      "name": "GND_V1(TPB97)",
+      "members": [
+        "power.-V"
+      ],
+      "external": true
+    }
+  ]
+}

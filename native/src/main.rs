@@ -73,7 +73,7 @@ fn run(args: &[String]) -> Result<Option<Value>> {
             let pages = drawing::compose(&plan)?;
             let mut result = json!({"pages": pages.len(), "nets": plan.nets});
             match extension.as_str() {
-                "svg" => result["svg"] = json!(drawing::write_svg(&pages, output)?),
+                "svg" => result["svg"] = json!(drawing::write_svg(&pages, output, input)?),
                 "pdf" => {
                     drawing::write_pdf(&pages, output)?;
                     result["pdf"] = json!(output);

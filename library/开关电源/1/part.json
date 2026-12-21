@@ -2,6 +2,7 @@
   "id": "开关电源",
   "version": 1,
   "name": "开关电源",
+  "module_body": true,
   "model": "AC/DC",
   "fields": {
     "name": "显示名称",

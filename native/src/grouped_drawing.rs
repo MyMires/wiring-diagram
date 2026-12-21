@@ -87,6 +87,7 @@ struct Lane<'a> {
     anchor: &'a Anchor,
     name: &'a str,
     label_vertical: bool,
+    style: Option<&'a crate::project::LabelStyle>,
     parts: Vec<InlinePart<'a>>,
     centers: Vec<f32>,
     end: f32,
@@ -96,14 +97,17 @@ struct Lane<'a> {
 impl<'a> Lane<'a> {
     fn new(
         anchor: &'a Anchor,
-        (name, label_vertical): (&'a str, bool),
+        (name, label_vertical, style): (&'a str, bool, Option<&'a crate::project::LabelStyle>),
         parts: Vec<InlinePart<'a>>,
         start: f32,
         branch: Option<(usize, f32)>,
         vertical: bool,
         font: f32,
     ) -> Self {
-        let label = if vertical && !label_vertical {
+        let label = if let Some(label) = label_box(name, font, style) {
+            let (w, h) = label.size(label_vertical);
+            if vertical { w } else { h }
+        } else if vertical && !label_vertical {
             width(name, font)
         } else {
             font
@@ -127,6 +131,7 @@ impl<'a> Lane<'a> {
             anchor,
             name,
             label_vertical,
+            style,
             parts,
             centers,
             end: end + 7.0,
@@ -135,6 +140,10 @@ impl<'a> Lane<'a> {
     }
 
     fn depth(&self, vertical: bool, font: f32) -> f32 {
+        if let Some(label) = label_box(self.name, font, self.style) {
+            let (w, h) = label.size(self.label_vertical);
+            return self.end + if vertical { h } else { w } + 5.0;
+        }
         self.end
             + 5.0
             + if vertical && !self.label_vertical {
@@ -160,6 +169,7 @@ pub(super) struct GroupSide<'a> {
     branches: Vec<Branch<'a>>,
     gaps: Vec<f32>,
     pub depth: f32,
+    margin: f32,
 }
 
 impl<'a> GroupSide<'a> {
@@ -172,7 +182,13 @@ impl<'a> GroupSide<'a> {
         spacing: f32,
     ) -> Result<Self> {
         let vertical = vertical(side);
-        let label = |name: &'a str| (name, vertical && plan.following_net_labels.contains(name));
+        let label = |name: &'a str| {
+            (
+                name,
+                vertical && plan.following_net_labels.contains(name),
+                plan.net_label_styles.get(name),
+            )
+        };
         let selected: HashSet<_> = groups
             .iter()
             .flat_map(|group| &group.runs)
@@ -333,10 +349,24 @@ impl<'a> GroupSide<'a> {
         }
         let lanes: Vec<_> = lanes.into_iter().map(Option::unwrap).collect();
         let compact_rows = !vertical && !branches.is_empty();
-        let row_padding = if compact_rows { 2.0 } else { 4.0 };
         let mut gaps: Vec<_> = lanes
             .windows(2)
-            .map(|pair| spacing.max(pair[0].extents.1 + pair[1].extents.0 + row_padding))
+            .map(|pair| {
+                let row_padding = if compact_rows {
+                    2.0
+                } else if groups.is_empty() {
+                    if pair.iter().any(|lane| {
+                        !lane.parts.is_empty() || label_box(lane.name, font, lane.style).is_some()
+                    }) {
+                        2.0
+                    } else {
+                        1.0
+                    }
+                } else {
+                    4.0
+                };
+                spacing.max(pair[0].extents.1 + pair[1].extents.0 + row_padding)
+            })
             .collect();
         for branch in &branches {
             let [mut first, mut last] = branch.lanes;
@@ -370,6 +400,7 @@ impl<'a> GroupSide<'a> {
             branches,
             gaps,
             depth,
+            margin: if groups.is_empty() { 2.0 } else { 4.0 },
         })
     }
 
@@ -414,8 +445,8 @@ impl<'a> GroupSide<'a> {
             (0.0, 0.0),
             |(before, after), (position, lane)| {
                 (
-                    before.max(4.0 - position + lane.extents.0),
-                    after.max(position + lane.extents.1 + 4.0 - span * scale),
+                    before.max(self.margin - position + lane.extents.0),
+                    after.max(position + lane.extents.1 + self.margin - span * scale),
                 )
             },
         )
@@ -449,12 +480,11 @@ impl<'a> GroupSide<'a> {
         };
         for (lane, &row) in self.lanes.iter().zip(&positions) {
             let (x, y) = (lane.anchor.x * scale, lane.anchor.y * scale);
-            let mut cursor = offset + 20.0;
-            page.line((frame.x + x, frame.y + y), point(cursor, row), color, 1.05);
+            let mut cursor = (frame.x + x, frame.y + y);
             for (part, &center) in lane.parts.iter().zip(&lane.centers) {
                 let half = part_size(part, vertical).0 / 2.0;
                 let (near, far) = (offset + center - half, offset + center + half);
-                page.line(point(cursor, row), point(near, row), color, 1.05);
+                page.line(cursor, point(near, row), color, WIRE_WIDTH);
                 draw_part(
                     page,
                     part,
@@ -464,11 +494,27 @@ impl<'a> GroupSide<'a> {
                     (false, 0.0),
                     color,
                 )?;
-                cursor = far;
+                cursor = point(far, row);
             }
             let end = offset + lane.end;
-            page.line(point(cursor, row), point(end, row), color, 1.05);
-            if !lane.name.is_empty() {
+            page.line(cursor, point(end, row), color, WIRE_WIDTH);
+            if let (Some(style), Some(label)) = (lane.style, label_box(lane.name, font, lane.style))
+            {
+                let outward = if vertical { (0.0, sign) } else { (sign, 0.0) };
+                draw_label_box(
+                    page,
+                    point(end, row),
+                    outward,
+                    lane.label_vertical,
+                    (lane.name, font),
+                    (style, color),
+                    label,
+                );
+            } else if !lane.name.is_empty() {
+                let color = lane
+                    .style
+                    .and_then(|style| style.text_color.as_deref())
+                    .unwrap_or(color);
                 let baseline = center_to_baseline(lane.name, font);
                 if lane.label_vertical {
                     let (x, y) = point(end + 5.0 + width(lane.name, font) / 2.0, row);
@@ -540,9 +586,7 @@ fn draw_part(
     (caption_left, caption_shift): (bool, f32),
     color: &str,
 ) -> Result<()> {
-    let Asset::Symbol(svg) = &part.template.asset else {
-        bail!("引线组元件缺少符号")
-    };
+    let artwork = part.template.mounted_symbol(|_| true)?;
     let vertical = start.0 == end.0;
     let forward = if vertical {
         end.1 > start.1
@@ -568,18 +612,20 @@ fn draw_part(
         center_x - (a * mid + c * part.near.y) * sx,
         center_y - (b * mid + d * part.near.y) * sy,
     );
-    let anchor = |pin: &Anchor| {
-        (
-            x + (a * pin.x + c * pin.y) * sx,
-            y + (b * pin.x + d * pin.y) * sy,
-        )
-    };
-    page.line(start, anchor(part.near), color, 1.05);
-    page.line(anchor(part.far), end, color, 1.05);
+    let position = |(u, v): Point| (x + (a * u + c * v) * sx, y + (b * u + d * v) * sy);
+    page.line(
+        start,
+        position((part.near.x, part.near.y)),
+        color,
+        WIRE_WIDTH,
+    );
+    page.line(position((part.far.x, part.far.y)), end, color, WIRE_WIDTH);
+    let svg = artwork.svg;
     write!(
         page.0,
         r#"<g transform="translate({x} {y}) scale({sx} {sy}) matrix({a} {b} {c} {d} 0 0)" font-family="{FONT_NAME}">{svg}</g>"#
     )?;
+    page.terminal_wires(&artwork.terminal_leads, position, color);
     let caption = &part.caption;
     if vertical {
         let right = x + (a * w + c * h).max(0.0) * COMPONENT_SCALE;

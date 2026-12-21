@@ -1,6 +1,7 @@
 {
   "id": "中盛电压采集模块",
   "version": 1,
+  "module_body": true,
   "name": "中盛电压采集模块",
   "model": "8通道",
   "fields": {

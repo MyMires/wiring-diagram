@@ -1,0 +1,24 @@
+{
+  "version": 2,
+  "title": "测试网络标签示例",
+  "sheets": [{"id": "P01", "title": "供电模块"}],
+  "net_label_style": {
+    "shape": "rect",
+    "fill": "#FFF7B2",
+    "stroke": "#A00000",
+    "text_color": "#780000",
+    "stroke_width": 0.75,
+    "padding_x": 5,
+    "padding_y": 2
+  },
+  "instances": [
+    {"id": "power", "template": "开关电源@1", "reference": "PS1", "sheet": "P01"}
+  ],
+  "nets": [
+    {"name": "市电-220V-L", "members": ["power.L"], "external": true},
+    {"name": "市电-220V-N", "members": ["power.N"], "external": true},
+    {"name": "市电-220V-PE", "members": ["power.PE"], "external": true, "label_style": {"shape": "text"}},
+    {"name": "NetP8_1(TPB92)", "members": ["power.+V"], "external": true, "label_style": {"shape": "rounded_rect", "radius": 3}},
+    {"name": "GND_V1(TPB97)", "members": ["power.-V"], "external": true, "label_style": {"shape": "pill", "fill": "#E6F3F9", "stroke": "#1C5C94", "text_color": "#164A78"}}
+  ]
+}

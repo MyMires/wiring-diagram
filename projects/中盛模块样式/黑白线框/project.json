@@ -1,0 +1,165 @@
+{
+  "version": 2,
+  "title": "中盛继电器与电压采集模块 · 样式示例",
+  "sheets": [
+    {
+      "id": "P01",
+      "title": "黑白线框"
+    }
+  ],
+  "instances": [
+    {
+      "id": "relay",
+      "template": "中盛继电器模块@1",
+      "reference": "K1",
+      "sheet": "P01",
+      "station": "01",
+      "parameters": {
+        "inputs": 4,
+        "outputs": 4
+      }
+    },
+    {
+      "id": "meter",
+      "template": "中盛电压采集模块@2",
+      "reference": "VM1",
+      "sheet": "P01",
+      "station": "02",
+      "parameters": {
+        "mode": "voltage",
+        "channels": 4
+      },
+      "note": "电压 0–10 V",
+      "module_style": {
+        "shape": "rounded_rect",
+        "radius": 6,
+        "fill": "#F4F4F4"
+      }
+    }
+  ],
+  "nets": [
+    {
+      "name": "DC-24V+",
+      "members": [
+        "relay.DC+",
+        "meter.DC+"
+      ]
+    },
+    {
+      "name": "DC-24V-",
+      "members": [
+        "relay.DC-",
+        "meter.DC-"
+      ]
+    },
+    {
+      "name": "RS485-A",
+      "members": [
+        "relay.A/H",
+        "meter.A/H"
+      ]
+    },
+    {
+      "name": "RS485-B",
+      "members": [
+        "relay.B/L",
+        "meter.B/L"
+      ]
+    },
+    {
+      "name": "UUT-SW1",
+      "members": [
+        "relay.X1"
+      ],
+      "external": true
+    },
+    {
+      "name": "UUT-SW2",
+      "members": [
+        "relay.X2"
+      ],
+      "external": true
+    },
+    {
+      "name": "采样通道 1",
+      "members": [
+        "relay.COM1",
+        "meter.V1+"
+      ]
+    },
+    {
+      "name": "采样通道 2",
+      "members": [
+        "relay.COM2",
+        "meter.V2+"
+      ]
+    },
+    {
+      "name": "TPB92",
+      "members": [
+        "relay.NO1"
+      ],
+      "external": true
+    },
+    {
+      "name": "TPB93",
+      "members": [
+        "relay.NO2"
+      ],
+      "external": true
+    },
+    {
+      "name": "采样回路",
+      "members": [
+        "meter.V1-",
+        "meter.V2-",
+        "meter.V3-",
+        "meter.V4-"
+      ]
+    },
+    {
+      "name": "TPB97",
+      "members": [
+        "meter.V3+"
+      ],
+      "external": true
+    },
+    {
+      "name": "TPB98",
+      "members": [
+        "meter.V4+"
+      ],
+      "external": true
+    },
+    {
+      "name": "机壳地",
+      "members": [
+        "meter.PE"
+      ],
+      "external": true
+    }
+  ],
+  "module_style": {
+    "shape": "rect",
+    "fill": "#FFFFFF",
+    "stroke": "#242424",
+    "stroke_width": 1.2,
+    "title": {
+      "shape": "rect",
+      "fill": "#FFFFFF",
+      "stroke": "#444444",
+      "text_color": "#171717"
+    }
+  },
+  "net_label_style": {
+    "shape": "rect",
+    "fill": "none",
+    "stroke": "#505050",
+    "text_color": "#171717",
+    "padding_y": 1
+  },
+  "colors": {
+    "internal": "#333333",
+    "external": "#333333"
+  }
+}

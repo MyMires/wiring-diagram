@@ -1,0 +1,229 @@
+{
+  "version": 2,
+  "title": "模块与常用元件的等宽接线",
+  "source": "用于对照不同元件符号与外接导线的绘制",
+  "sheets": [
+    {
+      "id": "P01",
+      "title": "六种元件串接示例"
+    }
+  ],
+  "instances": [
+    {
+      "id": "relay",
+      "reference": "K1",
+      "template": "中盛继电器模块@1",
+      "sheet": "P01",
+      "parameters": {
+        "inputs": 0,
+        "outputs": 4
+      },
+      "module_style": {
+        "shape": "rounded_rect",
+        "fill": "#ECF4FF",
+        "stroke": "#4078A5",
+        "radius": 7
+      }
+    },
+    {
+      "id": "fuse",
+      "reference": "F1",
+      "template": "保险丝@1",
+      "sheet": "P01",
+      "note": "1 A"
+    },
+    {
+      "id": "diode",
+      "reference": "D1",
+      "template": "二极管@1",
+      "sheet": "P01"
+    },
+    {
+      "id": "led",
+      "reference": "D2",
+      "template": "二极管@1",
+      "sheet": "P01",
+      "parameters": {
+        "kind": "led"
+      }
+    },
+    {
+      "id": "inductor",
+      "reference": "L1",
+      "template": "电感@1",
+      "sheet": "P01",
+      "note": "10 µH"
+    },
+    {
+      "id": "capacitor",
+      "reference": "C1",
+      "template": "电容@1",
+      "sheet": "P01",
+      "note": "47 µF",
+      "parameters": {
+        "polarized": true
+      }
+    },
+    {
+      "id": "button",
+      "reference": "S1",
+      "template": "按钮@1",
+      "sheet": "P01"
+    }
+  ],
+  "net_label_style": {
+    "shape": "rounded_rect",
+    "radius": 3,
+    "fill": "#F3F7FB",
+    "stroke": "#7695AF",
+    "padding_y": 1
+  },
+  "nets": [
+    {
+      "name": "K1-NO3",
+      "members": [
+        "relay.NO3",
+        "fuse.1"
+      ]
+    },
+    {
+      "name": "F1-TP",
+      "members": [
+        "fuse.2"
+      ],
+      "external": true
+    },
+    {
+      "name": "K1-COM3",
+      "members": [
+        "relay.COM3",
+        "diode.A"
+      ]
+    },
+    {
+      "name": "D1-TP",
+      "members": [
+        "diode.K"
+      ],
+      "external": true
+    },
+    {
+      "name": "K1-NC3",
+      "members": [
+        "relay.NC3",
+        "led.A"
+      ]
+    },
+    {
+      "name": "D2-TP",
+      "members": [
+        "led.K"
+      ],
+      "external": true
+    },
+    {
+      "name": "K1-NC1",
+      "members": [
+        "relay.NC1",
+        "inductor.1"
+      ]
+    },
+    {
+      "name": "L1-TP",
+      "members": [
+        "inductor.2"
+      ],
+      "external": true
+    },
+    {
+      "name": "K1-COM1",
+      "members": [
+        "relay.COM1",
+        "capacitor.+"
+      ]
+    },
+    {
+      "name": "C1-TP",
+      "members": [
+        "capacitor.-"
+      ],
+      "external": true
+    },
+    {
+      "name": "K1-NO1",
+      "members": [
+        "relay.NO1",
+        "button.COM"
+      ]
+    },
+    {
+      "name": "S1-TP",
+      "members": [
+        "button.NO"
+      ],
+      "external": true
+    }
+  ],
+  "lead_groups": [
+    {
+      "leads": [
+        {
+          "from": "relay.NO3",
+          "series": [
+            "fuse"
+          ]
+        }
+      ]
+    },
+    {
+      "leads": [
+        {
+          "from": "relay.COM3",
+          "series": [
+            "diode"
+          ]
+        }
+      ]
+    },
+    {
+      "leads": [
+        {
+          "from": "relay.NC3",
+          "series": [
+            "led"
+          ]
+        }
+      ]
+    },
+    {
+      "leads": [
+        {
+          "from": "relay.NC1",
+          "series": [
+            "inductor"
+          ]
+        }
+      ]
+    },
+    {
+      "leads": [
+        {
+          "from": "relay.COM1",
+          "series": [
+            "capacitor"
+          ]
+        }
+      ]
+    },
+    {
+      "leads": [
+        {
+          "from": "relay.NO1",
+          "series": [
+            "button"
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,47 @@
+{
+  "version": 2,
+  "title": "气阀控制模块外框对照",
+  "sheets": [
+    {
+      "id": "P01",
+      "title": "默认样式"
+    }
+  ],
+  "instances": [
+    {
+      "id": "valve",
+      "template": "气阀控制@1",
+      "reference": "VALVE1",
+      "sheet": "P01",
+      "parameters": {
+        "left_start": 12,
+        "right_start": 13,
+        "limit_switch": 14,
+        "emergency_stop": 15
+      }
+    }
+  ],
+  "nets": [
+    {
+      "name": "模块电源-",
+      "members": [
+        "valve.MODULE_PWR_NEG"
+      ],
+      "external": true
+    },
+    {
+      "name": "气缸电磁阀-",
+      "members": [
+        "valve.SOLENOID_NEG"
+      ],
+      "external": true
+    },
+    {
+      "name": "RB1-行程开关检测",
+      "members": [
+        "valve.LIMIT_DETECT"
+      ],
+      "external": true
+    }
+  ]
+}

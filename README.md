@@ -61,7 +61,7 @@ CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUSTFLAGS="-C target-feature=+crt-static" \
 
 串口转换器示例使用同一个 `串口转换器@1` 模板，通过 `parameters.left` 和 `parameters.right` 选择接口。图上的设备位号为 `TFC1`、`TFC2`、`TFC3`，小字分别显示「USB 转 TTL」「RS232 转 RS485」「RS422 转 RS485」。[工程 JSON](projects/serial-converter/project.json) · [SVG 预览](projects/serial-converter/wiring.svg) · [模块文档](library/串口转换器/1/README.md)
 
-`part` 返回可编辑字段、端子和支持的图面。带实物照片的模板可用 `view: "photo"`，符号和照片共用端子 ID。灯板、旧 USB 转 TTL 和四模块工程引用了已退役的实物模板，作为历史示例保存，可查看已有图纸。[灯板单页 SVG](projects/lamp/wiring-one-page.svg) · [USB 转 TTL 旧图](projects/usb-ttl/wiring.svg) · [四模块旧图](projects/four-modules/wiring.svg)
+`part` 返回可编辑字段、端子和支持的图面。带实物照片的模板可用 `view: "photo"`，符号和照片共用端子 ID。器件库保留灯板、旧 USB 转 TTL 和四模块历史工程所用的原版模板，旧工程可用原 JSON 重新出图。[灯板单页 SVG](projects/lamp/wiring-one-page.svg) · [USB 转 TTL 旧图](projects/usb-ttl/wiring.svg) · [四模块旧图](projects/four-modules/wiring.svg)
 
 [`projects/zhongsheng-voltage`](projects/zhongsheng-voltage/) 是 16 入 16 出继电器板和 8 通道电压采集模块的单页接线。网络可使用中文原名。若参考图只给出本工程内的一个端子及外部网名，在该网络设置 `"external": true`，并保留本工程已知的端子。
 
@@ -74,13 +74,21 @@ CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUSTFLAGS="-C target-feature=+crt-static" \
 - 气阀控制和治具供电工程展示组合线路及其可配置的开关位号。[气阀控制工程](projects/air-valve-control/project.json) · [治具供电工程](projects/治具供电/project.json) · [治具供电接线图](projects/治具供电/wiring.svg)
 - 常用电路元件工程展示独立符号及串画到继电器引线上的功率电阻。在元件实例填写 `inline_at` 选择组合端子，接线仍由 `nets` 定义。[工程](projects/常用电路元件/project.json) · [继电器与功率电阻接线](projects/常用电路元件/wiring-p01.svg) · [元件符号一览](projects/常用电路元件/wiring-p02.svg) · [组合绘制规则](skills/test-wiring/references/projects.md#独立或组合绘制)
 
-配置引线组时，串联元件和其他行的网名可以共用横向空间。跨接元件只为它跨过的引线预留空间。左右直出引线组的竖向跨接按文字和接点净空计算管脚跨度，符号沿接线方向适应可用高度。如果跨接规格能放入串联元件的列宽，出图器将文字排在上下元件之间，共用同一列并按实际文字高度留净空。较长的横排规格可分行并利用跨接符号一侧的空位。可重排模块使用较紧凑的图符比例，端子间距仍按引线及文字所需的净空计算。[跨接组排版](skills/test-wiring/references/projects.md#自动排版跨接组)
+可重排模块优先让引线从端子直出。出图器根据网名标签、串联元件和跨接元件的净空自动拉开管脚，无需为普通引线配置引线组。固定模板在原有间距足够时也可直出。[管脚间距与直出](skills/test-wiring/references/projects.md#调整符号尺寸和管脚间距)
+
+配置引线组时，串联元件和其他行的网名可以共用横向空间。跨接元件只为它跨过的引线预留空间。左右直出引线组的竖向跨接按文字和接点净空计算管脚跨度，符号沿接线方向适应可用高度。如果跨接规格能放入串联元件的列宽，出图器将文字排在上下元件之间，共用同一列并按实际文字高度留净空。较长的横排规格可分行并利用跨接符号一侧的空位。[跨接组排版](skills/test-wiring/references/projects.md#自动排版跨接组)
 
 `render` 根据扩展名出图。多页 SVG 使用 `wiring-p01.svg`、`wiring-p02.svg` 等文件名。SVG 文字以矢量轮廓输出，以保持显示一致，原文保存在图的描述元素中。
 
 首版使用 A4 横向、按工程指定图页排版。配件实物模板随实例放置，图页还可通过 `photo` 附一张说明照片。达到可读尺寸下限仍放不下时，校验会指出需要拆分的图页。同一工程中，标有同一网络名的端子属于同一个网络，适用于同页和跨页接线。`validate` 输出每个网络的完整成员。
 
 ## 工程配色
+
+v2 工程可用 `module_style` 设置模块默认外观，并在 `instances[].module_style` 按实例覆盖。同一个器件模板可以生成不同形状、颜色和标题框。[模块样式配置](skills/test-wiring/references/projects.md#模块样式) · [示例工程](projects/器件样式预览/project-module-style.json) · [工具生成的 SVG](projects/器件样式预览/01-模块本体.svg)
+
+中盛继电器与电压采集模块使用同一套端子和网络，展示三种配色和标签样式。[浅黄直角](projects/中盛模块样式/浅黄直角/wiring.svg) · [浅蓝圆角](projects/中盛模块样式/浅蓝圆角/wiring.svg) · [黑白线框](projects/中盛模块样式/黑白线框/wiring.svg)
+
+v2 工程支持给测试网络名加框。可在工程级设置默认标签，并按网络覆盖形状、填充色、边框色、文字色、圆角、边框宽度和内边距。[标签样式配置](skills/test-wiring/references/projects.md#测试网络标签样式) · [示例工程](projects/网络标签/project.json) · [SVG 预览](projects/网络标签/wiring.svg)
 
 在工程 JSON 顶层填写 `colors`。`internal` 控制模块内导线、端点、端子文字和照片接点标记，`external` 控制外部引线和网名。两项都接受 `#RRGGBB`，也都可以单独省略。缺省项使用蓝色 `#1C5C94`，省略整个 `colors` 时两类线路均用该蓝色。接头和普通端子使用同一内部颜色。
 

@@ -27,6 +27,10 @@ struct Project {
     text_rotation: Option<TextRotation>,
     #[serde(default, deserialize_with = "present")]
     net_label_rotation: Option<TextRotation>,
+    #[serde(default, deserialize_with = "present")]
+    net_label_style: Option<Value>,
+    #[serde(default, deserialize_with = "present")]
+    module_style: Option<Value>,
 }
 
 fn present<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
@@ -40,6 +44,170 @@ fn present<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
 enum TextRotation {
     Horizontal,
     Follow,
+}
+
+#[derive(Clone, Copy, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum LabelShape {
+    Text,
+    Rect,
+    RoundedRect,
+    Pill,
+}
+
+#[derive(Clone, Default)]
+pub struct LabelStyle {
+    pub shape: Option<LabelShape>,
+    pub fill: Option<String>,
+    pub stroke: Option<String>,
+    pub text_color: Option<String>,
+    pub stroke_width: Option<f32>,
+    pub radius: Option<f32>,
+    pub padding_x: Option<f32>,
+    pub padding_y: Option<f32>,
+}
+
+impl LabelStyle {
+    fn read(value: Option<Value>, context: &str) -> Result<Self> {
+        fn take<T: serde::de::DeserializeOwned>(
+            fields: &mut Map<String, Value>,
+            context: &str,
+            field: &str,
+        ) -> Result<Option<T>> {
+            fields
+                .remove(field)
+                .map(serde_json::from_value)
+                .transpose()
+                .with_context(|| format!("{context}.{field} 配置无效"))
+        }
+
+        let Some(value) = value else {
+            return Ok(Self::default());
+        };
+        let Value::Object(mut fields) = value else {
+            anyhow::bail!("{context} 应为对象");
+        };
+        let style = Self {
+            shape: take(&mut fields, context, "shape")?,
+            fill: take(&mut fields, context, "fill")?,
+            stroke: take(&mut fields, context, "stroke")?,
+            text_color: take(&mut fields, context, "text_color")?,
+            stroke_width: take(&mut fields, context, "stroke_width")?,
+            radius: take(&mut fields, context, "radius")?,
+            padding_x: take(&mut fields, context, "padding_x")?,
+            padding_y: take(&mut fields, context, "padding_y")?,
+        };
+        if let Some(field) = fields.keys().next() {
+            anyhow::bail!("{context} 不支持字段 {field}");
+        }
+        style.validate(context)?;
+        Ok(style)
+    }
+
+    fn validate(&self, context: &str) -> Result<()> {
+        for (field, color, transparent) in [
+            ("fill", &self.fill, true),
+            ("stroke", &self.stroke, true),
+            ("text_color", &self.text_color, false),
+        ] {
+            if let Some(color) = color {
+                ensure!(
+                    (transparent && color == "none")
+                        || (color.len() == 7
+                            && color.starts_with('#')
+                            && color.as_bytes()[1..].iter().all(u8::is_ascii_hexdigit)),
+                    "{context}.{field} 应使用 #RRGGBB{}",
+                    if transparent { " 或 none" } else { "" }
+                );
+            }
+        }
+        for (field, value) in [
+            ("stroke_width", self.stroke_width),
+            ("radius", self.radius),
+            ("padding_x", self.padding_x),
+            ("padding_y", self.padding_y),
+        ] {
+            ensure!(
+                value.is_none_or(|value| value.is_finite() && value >= 0.0),
+                "{context}.{field} 应为有限非负数"
+            );
+        }
+        Ok(())
+    }
+
+    fn with_defaults(self, defaults: &Self) -> Self {
+        Self {
+            shape: self.shape.or(defaults.shape),
+            fill: self.fill.or_else(|| defaults.fill.clone()),
+            stroke: self.stroke.or_else(|| defaults.stroke.clone()),
+            text_color: self.text_color.or_else(|| defaults.text_color.clone()),
+            stroke_width: self.stroke_width.or(defaults.stroke_width),
+            radius: self.radius.or(defaults.radius),
+            padding_x: self.padding_x.or(defaults.padding_x),
+            padding_y: self.padding_y.or(defaults.padding_y),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ModuleShape {
+    Template,
+    Rect,
+    RoundedRect,
+}
+
+#[derive(Default)]
+pub struct ModuleStyle {
+    pub shape: Option<ModuleShape>,
+    pub body: LabelStyle,
+    pub title: LabelStyle,
+}
+
+impl ModuleStyle {
+    fn read(value: Option<Value>, context: &str) -> Result<Self> {
+        let Some(value) = value else {
+            return Ok(Self::default());
+        };
+        let Value::Object(mut fields) = value else {
+            anyhow::bail!("{context} 应为对象");
+        };
+        let shape = fields
+            .remove("shape")
+            .map(serde_json::from_value)
+            .transpose()
+            .with_context(|| format!("{context}.shape 应为 template、rect 或 rounded_rect"))?;
+        let title = LabelStyle::read(fields.remove("title"), &format!("{context}.title"))?;
+        for field in fields.keys() {
+            ensure!(
+                matches!(
+                    field.as_str(),
+                    "fill" | "stroke" | "stroke_width" | "radius"
+                ),
+                "{context} 不支持字段 {field}"
+            );
+        }
+        let body = LabelStyle::read(Some(Value::Object(fields)), context)?;
+        Ok(Self { shape, body, title })
+    }
+
+    fn with_defaults(self, defaults: &Self) -> Self {
+        Self {
+            shape: self.shape.or(defaults.shape),
+            body: self.body.with_defaults(&defaults.body),
+            title: self.title.with_defaults(&defaults.title),
+        }
+    }
+
+    pub fn has_body(&self) -> bool {
+        matches!(
+            self.shape,
+            Some(ModuleShape::Rect | ModuleShape::RoundedRect)
+        ) || self.body.fill.is_some()
+            || self.body.stroke.is_some()
+            || self.body.stroke_width.is_some()
+            || self.body.radius.is_some()
+    }
 }
 
 #[derive(Deserialize)]
@@ -95,6 +263,10 @@ pub struct Device {
     pub note: String,
     pub station: Option<String>,
     pub inline_at: Option<String>,
+    #[serde(rename = "module_style", default, deserialize_with = "present")]
+    module_style_spec: Option<Value>,
+    #[serde(skip)]
+    pub module_style: ModuleStyle,
 }
 
 impl Device {
@@ -121,6 +293,8 @@ struct Net {
     external: bool,
     #[serde(default, deserialize_with = "present")]
     label_rotation: Option<TextRotation>,
+    #[serde(default, deserialize_with = "present")]
+    label_style: Option<Value>,
 }
 
 pub struct InlineLink {
@@ -149,6 +323,7 @@ pub struct Plan {
     pub devices: Vec<(Device, Template)>,
     pub members: HashMap<String, String>,
     pub following_net_labels: HashSet<String>,
+    pub net_label_styles: HashMap<String, LabelStyle>,
     pub inline: HashMap<String, InlineLink>,
     pub lead_groups: HashMap<String, Vec<LeadGroup>>,
     pub grouped_devices: HashSet<usize>,
@@ -236,6 +411,11 @@ pub fn load(path: &Path) -> Result<Plan> {
         project.version == 2 || project.text_rotation.is_none(),
         "text_rotation 需要工程版本 2"
     );
+    ensure!(
+        project.version == 2 || project.module_style.is_none(),
+        "module_style 需要工程版本 2"
+    );
+    let module_defaults = ModuleStyle::read(project.module_style, "工程 module_style")?;
     for mut device in project.instances {
         ensure!(
             token(&device.id) && identifiers.insert(device.id.clone()),
@@ -281,7 +461,23 @@ pub fn load(path: &Path) -> Result<Plan> {
             device.rotation == 0 || device.inline_at.is_none(),
             "inline_at 元件的方向由引线决定"
         );
-        let template = library::load_with_layout(
+        ensure!(
+            project.version == 2 || device.module_style_spec.is_none(),
+            "{} 的 module_style 需要工程版本 2",
+            device.reference
+        );
+        let custom_title = device
+            .module_style_spec
+            .as_ref()
+            .and_then(|value| value.get("title"))
+            .and_then(Value::as_object)
+            .is_some_and(|fields| !fields.is_empty());
+        device.module_style = ModuleStyle::read(
+            device.module_style_spec.take(),
+            &format!("{} 的 module_style", device.reference),
+        )?
+        .with_defaults(&module_defaults);
+        let mut template = library::load_with_layout(
             &device.template,
             device.view.as_deref(),
             device.parameters.as_ref(),
@@ -289,6 +485,12 @@ pub fn load(path: &Path) -> Result<Plan> {
             device.layout.as_ref(),
             &[],
         )?;
+        ensure!(
+            !custom_title || template.component_anchors().is_none(),
+            "{} 的 module_style.title 仅适用于有独立标题的模块",
+            device.reference
+        );
+        template.apply_module_style(&device.module_style)?;
         ensure!(
             template.public["model_locked"] != true || device.note.is_empty(),
             "{} 的通道小字由模板参数生成，请移除 note 并设置 parameters",
@@ -326,10 +528,16 @@ pub fn load(path: &Path) -> Result<Plan> {
     let mut internal_pairs = HashSet::new();
     let mut external_nets = HashSet::new();
     let mut following_net_labels = HashSet::new();
+    let mut net_label_styles = HashMap::new();
     ensure!(
         project.version == 2 || project.net_label_rotation.is_none(),
         "net_label_rotation 需要工程版本 2"
     );
+    ensure!(
+        project.version == 2 || project.net_label_style.is_none(),
+        "net_label_style 需要工程版本 2"
+    );
+    let label_defaults = LabelStyle::read(project.net_label_style, "工程 net_label_style")?;
     for net in project.nets {
         ensure!(
             printable(&net.name) && !nets.contains_key(&net.name),
@@ -344,6 +552,16 @@ pub fn load(path: &Path) -> Result<Plan> {
         if net.label_rotation.or(project.net_label_rotation) == Some(TextRotation::Follow) {
             following_net_labels.insert(net.name.clone());
         }
+        ensure!(
+            project.version == 2 || net.label_style.is_none(),
+            "网络 {} 的 label_style 需要工程版本 2",
+            net.name
+        );
+        let style = LabelStyle::read(
+            net.label_style,
+            &format!("网络 {} 的 label_style", net.name),
+        )?;
+        net_label_styles.insert(net.name.clone(), style.with_defaults(&label_defaults));
         let minimum = if net.external { 1 } else { 2 };
         ensure!(
             net.members.len() >= minimum,
@@ -427,6 +645,7 @@ pub fn load(path: &Path) -> Result<Plan> {
         devices,
         members,
         following_net_labels,
+        net_label_styles,
         inline,
         lead_groups: HashMap::new(),
         grouped_devices: HashSet::new(),

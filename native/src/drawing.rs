@@ -2,7 +2,8 @@ use std::{
     borrow::Cow,
     collections::HashMap,
     fmt::Write as _,
-    io::Write as _,
+    fs,
+    io::{ErrorKind, Write as _},
     path::{Path, PathBuf},
     sync::OnceLock,
 };
@@ -11,7 +12,9 @@ use anyhow::{Context, Result, bail, ensure};
 use pdf_writer::{Content, Finish, Name, Pdf, Rect, Ref, TextStr};
 use svg2pdf::{ConversionOptions, usvg};
 
-use crate::library::{Anchor, Asset, Photo, SIDES, Side, Template, photo_point, string};
+use crate::library::{
+    Anchor, Asset, Photo, SIDES, Side, Template, TerminalLead, photo_point, string,
+};
 use crate::project::{Device, Plan, SheetPhoto};
 
 #[path = "grouped_drawing.rs"]
@@ -20,12 +23,15 @@ use grouped::{GroupSide, inline_part, lead_orientation};
 
 const FONT_BYTES: &[u8] = include_bytes!("../assets/NotoSansCJKsc-Regular.otf");
 const FONT_NAME: &str = "Noto Sans CJK SC";
+const LABEL_LINE_HEIGHT: f32 = 1.448;
 const PAGE: (f32, f32) = (842.0, 595.0);
 const INK: &str = "#17293b";
 const MUTED: &str = "#4f6378";
 const RULE: &str = "#bfcdd6";
 const ACCENT: &str = "#1c5c94";
 const COMPONENT_SCALE: f32 = 0.4;
+const WIRE_WIDTH: f32 = 1.05;
+const TERMINAL_JOIN_OVERLAP: f32 = 0.25;
 const COMPONENT_FONT: f32 = 9.0;
 const COMPONENT_BASELINE: f32 = 7.0;
 
@@ -85,7 +91,7 @@ fn width(text: &str, size: f32) -> f32 {
     advance as f32 / face.units_per_em() as f32 * size
 }
 
-fn center_to_baseline(text: &str, size: f32) -> f32 {
+fn text_vertical_metrics(text: &str) -> (i16, i16) {
     let face = font();
     let bounds = text
         .chars()
@@ -98,8 +104,12 @@ fn center_to_baseline(text: &str, size: f32) -> f32 {
             let (low, high) = extents.unwrap_or((bounds.y_min, bounds.y_max));
             Some((low.min(bounds.y_min), high.max(bounds.y_max)))
         });
-    let (low, high) = bounds.unwrap_or((face.descender(), face.ascender()));
-    (f32::from(low) + f32::from(high)) * size / (2.0 * f32::from(face.units_per_em()))
+    bounds.unwrap_or((face.descender(), face.ascender()))
+}
+
+fn center_to_baseline(text: &str, size: f32) -> f32 {
+    let (low, high) = text_vertical_metrics(text);
+    (f32::from(low) + f32::from(high)) * size / (2.0 * f32::from(font().units_per_em()))
 }
 
 fn escaped(text: &str) -> String {
@@ -129,7 +139,24 @@ impl Canvas {
     }
 
     fn wire(&mut self, (x, y): Point, (ex, ey): Point, (tx, ty): Point, color: &str) {
-        write!(self.0, r#"<polyline points="{x},{y} {ex},{ey} {tx},{ty}" fill="none" stroke="{color}" stroke-width="1.05"/>"#).unwrap();
+        write!(self.0, r#"<polyline points="{x},{y} {ex},{ey} {tx},{ty}" fill="none" stroke="{color}" stroke-width="{WIRE_WIDTH}"/>"#).unwrap();
+    }
+
+    fn terminal_wires(
+        &mut self,
+        leads: &[TerminalLead],
+        position: impl Fn(Point) -> Point,
+        color: &str,
+    ) {
+        for &[port, body] in leads {
+            let ((x, y), end) = (position(port), position(body));
+            let (dx, dy) = (x - end.0, y - end.1);
+            let length = dx.hypot(dy);
+            if length > 0.0 {
+                let overlap = TERMINAL_JOIN_OVERLAP / length;
+                self.line((x + dx * overlap, y + dy * overlap), end, color, WIRE_WIDTH);
+            }
+        }
     }
 
     fn rect(&mut self, Box2 { x, y, w, h }: Box2, stroke: &str, fill: &str, thickness: f32) {
@@ -328,6 +355,137 @@ struct Lead<'a> {
     anchor: &'a Anchor,
     name: &'a str,
     component: Option<InlinePart<'a>>,
+    label_style: Option<&'a crate::project::LabelStyle>,
+}
+
+fn label_box(
+    name: &str,
+    font: f32,
+    style: Option<&crate::project::LabelStyle>,
+) -> Option<LabelBox> {
+    let style = style?;
+    if name.is_empty()
+        || style
+            .shape
+            .is_none_or(|shape| shape == crate::project::LabelShape::Text)
+    {
+        return None;
+    }
+    styled_box((width(name, font), font * LABEL_LINE_HEIGHT), style)
+}
+
+fn label_height(text: &str, size: f32) -> f32 {
+    let (descender, ascender) = text_vertical_metrics(text);
+    size * ((f32::from(ascender) - f32::from(descender)) / f32::from(font().units_per_em()))
+        .max(1.0)
+}
+
+fn styled_box(
+    (text_width, text_height): Point,
+    style: &crate::project::LabelStyle,
+) -> Option<LabelBox> {
+    use crate::project::LabelShape;
+
+    let shape = style.shape.unwrap_or(LabelShape::Text);
+    if shape == LabelShape::Text {
+        return None;
+    }
+    let stroke_width = if style.stroke.as_deref() == Some("none") {
+        0.0
+    } else {
+        style.stroke_width.unwrap_or(0.75)
+    };
+    let w = text_width + 2.0 * style.padding_x.unwrap_or(5.0);
+    let h = text_height + 2.0 * style.padding_y.unwrap_or(2.0);
+    let limit = w.min(h) / 2.0;
+    let radius = match shape {
+        LabelShape::RoundedRect => style.radius.unwrap_or(3.0).min(limit),
+        LabelShape::Pill => limit,
+        _ => 0.0,
+    };
+    Some(LabelBox {
+        w,
+        h,
+        radius,
+        stroke_width,
+    })
+}
+
+struct LabelBox {
+    w: f32,
+    h: f32,
+    radius: f32,
+    stroke_width: f32,
+}
+
+impl LabelBox {
+    fn size(&self, rotated: bool) -> Point {
+        let (w, h) = if rotated {
+            (self.h, self.w)
+        } else {
+            (self.w, self.h)
+        };
+        (w + self.stroke_width, h + self.stroke_width)
+    }
+}
+
+fn paint_label_box(
+    page: &mut Canvas,
+    (x, y): Point,
+    rotated: bool,
+    (style, color): (&crate::project::LabelStyle, &str),
+    label: &LabelBox,
+) {
+    let (w, h) = label.size(rotated);
+    let left = x - (w - label.stroke_width) / 2.0;
+    let top = y - (h - label.stroke_width) / 2.0;
+    let (w, h) = (w - label.stroke_width, h - label.stroke_width);
+    let fill = style.fill.as_deref().unwrap_or("none");
+    let stroke = style.stroke.as_deref().unwrap_or(color);
+    let LabelBox {
+        radius,
+        stroke_width,
+        ..
+    } = label;
+    write!(page.0, r#"<rect x="{left}" y="{top}" width="{w}" height="{h}" rx="{radius}" fill="{fill}" stroke="{stroke}" stroke-width="{stroke_width}"/>"#).unwrap();
+}
+
+fn draw_label_box(
+    page: &mut Canvas,
+    end: Point,
+    outward: Point,
+    rotated: bool,
+    (name, font): (&str, f32),
+    (style, color): (&crate::project::LabelStyle, &str),
+    label: LabelBox,
+) {
+    let (w, h) = label.size(rotated);
+    let (x, y) = (end.0 + outward.0 * w / 2.0, end.1 + outward.1 * h / 2.0);
+    paint_label_box(page, (x, y), rotated, (style, color), &label);
+    let text_color = style.text_color.as_deref().unwrap_or(color);
+    let baseline = 0.4 * font;
+    if rotated {
+        write!(page.0, r#"<g transform="translate({x} {y}) rotate(90)">"#).unwrap();
+        page.text((0.0, baseline), name, font, text_color, Align::Middle);
+        page.0.push_str("</g>");
+    } else {
+        page.text((x, y + baseline), name, font, text_color, Align::Middle);
+    }
+}
+
+impl Lead<'_> {
+    fn label_box(&self, font: f32) -> Option<LabelBox> {
+        label_box(self.name, font, self.label_style)
+    }
+
+    fn label_width(&self, font: f32) -> f32 {
+        self.label_box(font)
+            .map_or_else(|| width(self.name, font), |label| label.size(false).0)
+    }
+
+    fn label_half_height(&self, font: f32) -> Option<f32> {
+        self.label_box(font).map(|label| label.size(false).1 / 2.0)
+    }
 }
 
 fn component_gap(first: &InlinePart<'_>, second: &InlinePart<'_>) -> f32 {
@@ -335,19 +493,28 @@ fn component_gap(first: &InlinePart<'_>, second: &InlinePart<'_>) -> f32 {
 }
 
 fn lead_gap(first: &Lead<'_>, second: &Lead<'_>, spacing: f32, font: f32) -> f32 {
-    if first.component.is_some() != second.component.is_some() {
+    let current = if first.component.is_some() != second.component.is_some() {
         font
     } else {
         spacing
+    };
+    let (a, b) = (
+        first.label_half_height(font),
+        second.label_half_height(font),
+    );
+    if a.is_none() && b.is_none() {
+        return current;
     }
+    current.max(a.unwrap_or(font / 2.0) + b.unwrap_or(font / 2.0) + 2.0)
 }
 
 fn lead_row_limits(leads: &[Lead<'_>], high: f32, spacing: f32, font: f32) -> Vec<f32> {
     let mut limits = vec![high; leads.len()];
     let mut next_component: Option<(usize, &InlinePart<'_>)> = None;
     for (i, lead) in leads.iter().enumerate().rev() {
+        limits[i] -= (lead.label_half_height(font).unwrap_or_default() - 10.0).max(0.0);
         if i + 1 < leads.len() {
-            limits[i] = limits[i + 1] - lead_gap(lead, &leads[i + 1], spacing, font);
+            limits[i] = limits[i].min(limits[i + 1] - lead_gap(lead, &leads[i + 1], spacing, font));
         }
         if let Some(component) = &lead.component {
             limits[i] = limits[i].min(high - (component.extents().1 - 10.0).max(0.0));
@@ -372,9 +539,12 @@ fn lead_rows(
     let mut rows = Vec::with_capacity(leads.len());
     let mut previous_component: Option<(usize, &InlinePart<'_>)> = None;
     for (i, (lead, position)) in leads.iter().zip(preferred).enumerate() {
-        let mut floor = rows.last().map_or(low, |row| {
-            row + lead_gap(&leads[i - 1], lead, spacing, font)
-        });
+        let mut floor = rows
+            .last()
+            .map_or(low, |row| {
+                row + lead_gap(&leads[i - 1], lead, spacing, font)
+            })
+            .max(low + (lead.label_half_height(font).unwrap_or_default() - 6.0).max(0.0));
         if let Some(component) = &lead.component {
             if let Some((previous, part)) = previous_component {
                 floor = floor.max(rows[previous] + component_gap(part, component));
@@ -386,231 +556,21 @@ fn lead_rows(
     rows
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn mixed_leads_keep_pin_height_until_component_captions_need_room() -> Result<()> {
-        let template = crate::library::load("电阻@1", None, None, ACCENT)?;
-        let [near, far] = template.component_anchors().unwrap();
-        let anchor = &template.anchors[near];
-        let ordinary = || Lead {
-            anchor,
-            name: "PS1-1",
-            component: None,
-        };
-        let attached = || Lead {
-            anchor,
-            name: "DUT-TP1",
-            component: Some(InlinePart {
-                template: &template,
-                near: anchor,
-                far: &template.anchors[far],
-                caption: Caption::fields(&[("R1 电阻 1 kΩ", 0)], " ", COMPONENT_FONT),
-            }),
-        };
-        let leads = [ordinary(), attached(), ordinary(), attached()];
-        let straight = [60.0, 68.3, 76.6, 98.225];
-        assert_eq!(
-            lead_rows(&leads, straight.into_iter(), 55.0, 140.0, 9.0, 8.0),
-            straight
-        );
-
-        let close = [60.0, 68.3, 76.6, 85.0];
-        let rows = lead_rows(&leads, close.into_iter(), 55.0, 140.0, 9.0, 8.0);
-        assert_eq!(&rows[..3], &close[..3]);
-        assert!(rows[3] > close[3]);
-        Ok(())
-    }
-
-    #[test]
-    fn feedback_group_straightens_leads_by_spacing_the_module_pins() -> Result<()> {
-        let project = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../projects/zhongsheng-voltage/project-feedback-filter.json");
-        let plan = crate::project::load(&project)?;
-        let (device, original) = &plan.devices[0];
-        let adjusted = reflow_template(device, original, &plan)?.context("缺少重排后的符号")?;
-        assert!(adjusted.size.1 > original.size.1);
-        let block = Block::new(device, &adjusted, &plan)?;
-        let side = block.group_sides[1].as_ref().context("缺少引线组")?;
-        let minimum = adjusted.public["min_scale"].as_f64().unwrap() as f32;
-        assert!(side.minimum_scale()? <= minimum + 0.001);
-
-        let pages = compose(&plan)?;
-        let svg = &pages[0].svg;
-        assert!(!svg.contains("<polyline"));
-        assert!(svg.contains("matrix(0 1 -1 0 0 0)"));
-        assert_eq!(svg.matches(r#"r="1.8" fill="#).count(), 2);
-        assert_eq!(
-            plan.nets["M1-A1+"],
-            serde_json::json!(["M1.A1+", "R1.2", "C1.1"])
-        );
-        Ok(())
-    }
-
-    #[test]
-    fn grouped_top_and_bottom_pins_draw_vertical_series_and_horizontal_bridge() -> Result<()> {
-        let project = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../projects/zhongsheng-voltage/project-feedback-filter.json");
-        let mut plan = crate::project::load(&project)?;
-        for (side, y) in [(Side::Top, 2.0), (Side::Bottom, 68.0)] {
-            let template = &mut plan.devices[0].1;
-            template.adjustable_pins = false;
-            template.size = (310.0, 70.0);
-            let mut artwork = String::from(
-                r##"<svg viewBox="0 0 310 70"><rect x="5" y="7" width="300" height="56" fill="#fff" stroke="#1c5c94"/>"##,
-            );
-            for (i, pin) in ["A1+", "A1-", "A2+", "A2-"].into_iter().enumerate() {
-                let anchor = template
-                    .anchors
-                    .iter_mut()
-                    .find(|anchor| anchor.pin == pin)
-                    .unwrap();
-                (anchor.x, anchor.y, anchor.side) = (10.0 + i as f32 * 95.0, y, side);
-                let inside = if side == Side::Top { 7.0 } else { 63.0 };
-                write!(
-                    artwork,
-                    r##"<line x1="{}" y1="{y}" x2="{}" y2="{inside}" stroke="#1c5c94"/>"##,
-                    anchor.x, anchor.x
-                )?;
-            }
-            artwork.push_str("</svg>");
-            template.asset = Asset::Symbol(artwork);
-            let pages = compose(&plan)?;
-            let svg = &pages[0].svg;
-            assert!(!svg.contains("<polyline"));
-            let series = if side == Side::Top {
-                "matrix(0 1 -1 0 0 0)"
-            } else {
-                "matrix(0 -1 1 0 0 0)"
-            };
-            assert_eq!(svg.matches(series).count(), 2);
-            assert_eq!(svg.matches("matrix(1 0 0 1 0 0)").count(), 1);
-        }
-        Ok(())
-    }
-
-    #[test]
-    fn rotating_a_tall_module_fits_the_page_and_preserves_the_nets() -> Result<()> {
-        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../projects/zhongsheng-voltage/project-feedback-filter.json");
-        let mut project: serde_json::Value = serde_json::from_slice(&std::fs::read(path)?)?;
-        project["instances"][0]["layout"] = serde_json::json!({"height": 500});
-        let temp = tempfile::NamedTempFile::new()?;
-        std::fs::write(temp.path(), serde_json::to_vec(&project)?)?;
-        let tall = crate::project::load(temp.path())?;
-        assert!(compose(&tall).is_err());
-
-        project["instances"][0]["rotation"] = serde_json::json!(90);
-        std::fs::write(temp.path(), serde_json::to_vec(&project)?)?;
-        let rotated = crate::project::load(temp.path())?;
-        let (device, template) = &rotated.devices[0];
-        let oriented = drawing_template(device, template, &rotated)?.context("缺少旋转符号")?;
-        assert!(oriented.size.0 >= 500.0 && oriented.size.1 < 500.0);
-        assert!(
-            oriented
-                .anchors
-                .iter()
-                .any(|anchor| anchor.pin == "A1+" && anchor.side == Side::Bottom)
-        );
-        let pages = compose(&rotated)?;
-        assert!(!pages[0].svg.contains("<polyline"));
-        assert_eq!(tall.nets, rotated.nets);
-        Ok(())
-    }
-
-    #[test]
-    fn turning_a_long_note_fits_the_page_without_turning_the_part_identity() -> Result<()> {
-        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../projects/zhongsheng-voltage/project-feedback-filter.json");
-        let mut project: serde_json::Value = serde_json::from_slice(&std::fs::read(path)?)?;
-        let note = "10 kΩ / 1% / Noise filter / Noise filter / Noise filter / CH1";
-        project["instances"][0]["layout"] = serde_json::json!({"width": 550});
-        project["instances"][1]["note"] = serde_json::json!(note);
-        let temp = tempfile::NamedTempFile::new()?;
-        std::fs::write(temp.path(), serde_json::to_vec(&project)?)?;
-        let horizontal = crate::project::load(temp.path())?;
-        assert!(compose(&horizontal).is_err());
-
-        project["instances"][1]["note_rotation"] = serde_json::json!(90);
-        std::fs::write(temp.path(), serde_json::to_vec(&project)?)?;
-        let vertical = crate::project::load(temp.path())?;
-        let pages = compose(&vertical)?;
-        assert!(pages[0].svg.contains("rotate(90)"));
-        assert!(pages[0].svg.contains(">R1</text>"));
-        assert!(pages[0].svg.contains(">电阻</text>"));
-        assert_eq!(horizontal.nets, vertical.nets);
-        Ok(())
-    }
-
-    #[test]
-    fn mounted_captions_follow_the_axis_and_module_titles_stay_horizontal() -> Result<()> {
-        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../projects/zhongsheng-voltage/project-feedback-filter.json");
-        let mut project: serde_json::Value = serde_json::from_slice(&std::fs::read(path)?)?;
-        project["text_rotation"] = serde_json::json!("follow");
-        project["instances"][0]["rotation"] = serde_json::json!(90);
-        project["instances"][1]["reference_rotation"] = serde_json::json!(0);
-        let temp = tempfile::NamedTempFile::new()?;
-        std::fs::write(temp.path(), serde_json::to_vec(&project)?)?;
-        let plan = crate::project::load(temp.path())?;
-        let pages = compose(&plan)?;
-        let svg = &pages[0].svg;
-        let rotated: Vec<_> = svg
-            .split("rotate(90)")
-            .skip(1)
-            .filter_map(|part| part.split("</g>").next())
-            .collect();
-        assert!(
-            rotated
-                .iter()
-                .any(|part| part.contains(">电阻 10 kΩ</text>"))
-        );
-        for label in ["M1   中盛电压采集模块", "2通道", "R1", "C1 电容 100 nF"] {
-            let text = format!(">{label}</text>");
-            assert!(svg.contains(&text) && !rotated.iter().any(|part| part.contains(&text)));
-        }
-        assert!(!svg.contains("rotate(180)") && !svg.contains("rotate(270)"));
-        Ok(())
-    }
-
-    #[test]
-    fn net_labels_follow_the_last_segment_with_per_net_override() -> Result<()> {
-        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../projects/zhongsheng-voltage/project-feedback-filter.json");
-        let mut project: serde_json::Value = serde_json::from_slice(&std::fs::read(path)?)?;
-        project["instances"][0]["rotation"] = serde_json::json!(90);
-        project["net_label_rotation"] = serde_json::json!("follow");
-        project["nets"][1]["label_rotation"] = serde_json::json!("horizontal");
-        let temp = tempfile::NamedTempFile::new()?;
-        std::fs::write(temp.path(), serde_json::to_vec(&project)?)?;
-        let plan = crate::project::load(temp.path())?;
-        let pages = compose(&plan)?;
-        let svg = &pages[0].svg;
-        let labels: Vec<_> = svg
-            .split("rotate(90)")
-            .skip(1)
-            .filter_map(|part| part.split("</g>").next())
-            .collect();
-        assert_eq!(
-            labels
-                .iter()
-                .filter(|part| part.contains(">DUT-TP21A</text>"))
-                .count(),
-            2
-        );
-        assert!(labels.iter().any(|part| part.contains(">DUT-J1-25</text>")));
-        assert!(svg.contains(">DUT-J1-26</text>"));
-        assert!(!labels.iter().any(|part| part.contains(">DUT-J1-26</text>")));
-        Ok(())
-    }
-}
-
-fn vertical_rail(leads: &[Lead<'_>], side: Side, spacing: f32, padding: f32) -> (f32, f32, f32) {
-    let extents = leads
-        .iter()
-        .filter_map(|lead| lead.component.as_ref().map(InlinePart::extents));
+fn vertical_rail(
+    leads: &[Lead<'_>],
+    side: Side,
+    spacing: f32,
+    padding: f32,
+    font: f32,
+) -> (f32, f32, f32) {
+    let extents = leads.iter().flat_map(|lead| {
+        [
+            lead.component.as_ref().map(InlinePart::extents),
+            lead.label_half_height(font).map(|half| (half, half)),
+        ]
+        .into_iter()
+        .flatten()
+    });
     let Some((above, below)) = extents.reduce(|a, b| (a.0.max(b.0), a.1.max(b.1))) else {
         return (10.0, spacing, padding + leads.len() as f32 * spacing);
     };
@@ -693,10 +653,13 @@ struct Block<'a> {
     rails: [(f32, f32, f32); 2],
     component_columns: [Point; 4],
     group_sides: [Option<GroupSide<'a>>; 4],
+    title_style: &'a crate::project::LabelStyle,
+    title_box: Option<LabelBox>,
+    photo_style: Option<&'a crate::project::ModuleStyle>,
 }
 
 impl<'a> Block<'a> {
-    fn new(device: &Device, template: &'a Template, plan: &'a Plan) -> Result<Self> {
+    fn new(device: &'a Device, template: &'a Template, plan: &'a Plan) -> Result<Self> {
         let (name, model) = captions(device, template)?;
         let [reference_angle, name_angle, note_angle] = device.text_angles(0);
         let compact_caption = template.component_anchors().is_some();
@@ -705,6 +668,21 @@ impl<'a> Block<'a> {
             "   ",
             14.0,
         );
+        let title_style = &device.module_style.title;
+        let title_box = styled_box(
+            (
+                heading.width(),
+                if heading.has_rotation() {
+                    heading.height()
+                } else {
+                    label_height(&heading.text, heading.font)
+                },
+            ),
+            title_style,
+        );
+        let photo_style = (matches!(template.asset, Asset::Photograph(_))
+            && device.module_style.has_body())
+        .then_some(&device.module_style);
         let note = if compact_caption {
             component_caption(device, template, 0, false)?
         } else if note_angle != 0 && !model.is_empty() {
@@ -743,8 +721,8 @@ impl<'a> Block<'a> {
             };
             let side = SIDES.iter().position(|&side| side == anchor.side).unwrap();
             let (name, component) = if let Some(link) = plan.inline.get(&key) {
-                let direction =
-                    (!configured[side].is_empty()).then(|| lead_orientation(anchor.side));
+                let direction = (template.adjustable_pins || !configured[side].is_empty())
+                    .then(|| lead_orientation(anchor.side));
                 let part = inline_part(plan, link, direction, false)?;
                 let (device, _) = &plan.devices[link.device];
                 let net = plan.members.get(&format!("{}.{}", device.id, part.far.pin));
@@ -756,6 +734,7 @@ impl<'a> Block<'a> {
                 anchor,
                 name,
                 component,
+                label_style: plan.net_label_styles.get(name),
             });
         }
         for (side, group) in SIDES.into_iter().zip(&mut groups) {
@@ -780,16 +759,36 @@ impl<'a> Block<'a> {
         for (i, group) in groups.iter().enumerate() {
             let side = SIDES[i];
             let on_side = &configured[i];
-            if !on_side.is_empty() {
+            if !on_side.is_empty() || (template.adjustable_pins && !group.is_empty()) {
                 group_sides[i] = Some(GroupSide::new(
                     side, group, on_side, plan, font_size, spacing,
                 )?);
                 continue;
             }
+            if !compact_caption
+                && !group.is_empty()
+                && group.iter().all(|lead| lead.component.is_none())
+            {
+                let minimum = if matches!(template.asset, Asset::Photograph(_)) {
+                    0.55
+                } else {
+                    template.public["min_scale"]
+                        .as_f64()
+                        .context("模板缺少 min_scale")? as f32
+                };
+                let straight = GroupSide::new(side, group, on_side, plan, font_size, spacing)?;
+                if straight
+                    .minimum_scale()
+                    .is_ok_and(|required| required <= minimum)
+                {
+                    group_sides[i] = Some(straight);
+                    continue;
+                }
+            }
             let ordinary = group
                 .iter()
                 .filter(|lead| lead.component.is_none())
-                .map(|lead| width(lead.name, font_size))
+                .map(|lead| lead.label_width(font_size))
                 .reduce(f32::max);
             if let Some(ordinary) = ordinary {
                 reserve[i] = ordinary + 32.0;
@@ -797,7 +796,7 @@ impl<'a> Block<'a> {
             let attached = group.iter().filter_map(|lead| {
                 lead.component
                     .as_ref()
-                    .map(|part| (part.width(), width(lead.name, font_size)))
+                    .map(|part| (part.width(), lead.label_width(font_size)))
             });
             if let Some((span, far_labels)) = attached.reduce(|a, b| (a.0.max(b.0), a.1.max(b.1))) {
                 // Keep the small print in its own column so unrelated leads can stay straight.
@@ -808,25 +807,31 @@ impl<'a> Block<'a> {
         }
         let rails = [
             if group_sides[2].is_none() {
-                vertical_rail(&groups[2], Side::Top, spacing, padding)
+                vertical_rail(&groups[2], Side::Top, spacing, padding, font_size)
             } else {
                 (0.0, 0.0, 0.0)
             },
             if group_sides[3].is_none() {
-                vertical_rail(&groups[3], Side::Bottom, spacing, padding)
+                vertical_rail(&groups[3], Side::Bottom, spacing, padding, font_size)
             } else {
                 (0.0, 0.0, 0.0)
             },
         ];
+        let photo_pad = if photo_style.is_some() { 6.0 } else { 0.0 };
         let insets = (
             reserve[0],
             (if compact_caption {
                 0.0
             } else {
-                38.0 + heading.height_beyond(19.0) + note.height_beyond(7.0)
-            }) + rails[0].2,
+                38.0 + title_box.as_ref().map_or_else(
+                    || heading.height_beyond(19.0),
+                    |label| (label.size(false).1 - 19.0).max(0.0),
+                ) + note.height_beyond(7.0)
+            }) + rails[0].2
+                + photo_pad,
             reserve[1].max(reserve[2]).max(reserve[3]),
             rails[1].2
+                + photo_pad
                 + if compact_caption {
                     10.0 + note.height_beyond(7.0)
                 } else {
@@ -845,6 +850,9 @@ impl<'a> Block<'a> {
             rails,
             component_columns,
             group_sides,
+            title_style,
+            title_box,
+            photo_style,
         })
     }
 
@@ -880,7 +888,11 @@ impl<'a> Block<'a> {
         let half_caption = if self.compact_caption {
             self.note.width() / 2.0 + 6.0
         } else {
-            self.heading.width().max(self.note.width()) / 2.0 + 10.0
+            let heading_width = self
+                .title_box
+                .as_ref()
+                .map_or_else(|| self.heading.width(), |label| label.size(false).0);
+            heading_width.max(self.note.width()) / 2.0 + 10.0
         };
         (
             (half_symbol + left).max(half_caption),
@@ -900,7 +912,12 @@ impl<'a> Block<'a> {
         for (group, layout) in self.groups[..2].iter().zip(&self.group_sides) {
             if !group.is_empty() && layout.is_none() {
                 let limits = lead_row_limits(group, 0.0, self.spacing, self.font_size);
-                min_height = min_height.max(base - limits[0]);
+                let top_extra = (group[0]
+                    .label_half_height(self.font_size)
+                    .unwrap_or_default()
+                    - 6.0)
+                    .max(0.0);
+                min_height = min_height.max(base + top_extra - limits[0]);
             }
         }
         (
@@ -909,8 +926,15 @@ impl<'a> Block<'a> {
         )
     }
 
+    fn heading_extra(&self) -> f32 {
+        self.title_box.as_ref().map_or_else(
+            || self.heading.height_beyond(19.0),
+            |label| (label.size(false).1 - 19.0).max(0.0),
+        )
+    }
+
     fn header_extra(&self) -> f32 {
-        self.heading.height_beyond(19.0) + self.note.height_beyond(7.0)
+        self.heading_extra() + self.note.height_beyond(7.0)
     }
 
     fn scale(&self, factor: f32) -> Result<f32> {
@@ -947,7 +971,7 @@ fn drawing_template(device: &Device, template: &Template, plan: &Plan) -> Result
 }
 
 fn reflow_template(device: &Device, template: &Template, plan: &Plan) -> Result<Option<Template>> {
-    if !template.adjustable_pins || !plan.lead_groups.contains_key(&device.id) {
+    if !template.adjustable_pins {
         return Ok(None);
     }
     let block = Block::new(device, template, plan)?;
@@ -978,6 +1002,7 @@ fn reflow_template(device: &Device, template: &Template, plan: &Plan) -> Result<
         device.layout.as_ref(),
         &clearances,
     )?;
+    adjusted.apply_module_style(&device.module_style)?;
     adjusted.rotate(device.rotation);
     for anchor in &template.anchors {
         if plan
@@ -1144,9 +1169,7 @@ fn draw_inline(
     color: &str,
 ) -> Result<f32> {
     let component = lead.component.as_ref().context("缺少组合元件")?;
-    let Asset::Symbol(svg) = &component.template.asset else {
-        bail!("组合元件缺少符号")
-    };
+    let artwork = component.template.mounted_symbol(|_| true)?;
     let center = rail + direction * (clearance + span / 2.0);
     let flipped = (component.far.x - component.near.x) * direction < 0.0;
     let (w, h) = component.template.size;
@@ -1159,8 +1182,23 @@ fn draw_inline(
     };
     let half = (component.far.x - component.near.x).abs() * COMPONENT_SCALE / 2.0;
     page.wire(start, elbow, (rail, row), color);
-    page.line((rail, row), (center - direction * half, row), color, 1.05);
-    page.symbol(frame, COMPONENT_SCALE, svg, flipped)?;
+    page.line(
+        (rail, row),
+        (center - direction * half, row),
+        color,
+        WIRE_WIDTH,
+    );
+    page.symbol(frame, COMPONENT_SCALE, &artwork.svg, flipped)?;
+    page.terminal_wires(
+        &artwork.terminal_leads,
+        |(x, y)| {
+            (
+                frame.x + (if flipped { w - x } else { x }) * COMPONENT_SCALE,
+                frame.y + y * COMPONENT_SCALE,
+            )
+        },
+        color,
+    );
     let caption = &component.caption;
     if caption.has_rotation() {
         caption.draw(
@@ -1179,7 +1217,12 @@ fn draw_inline(
     }
     let rail = rail + direction * (clearance + span);
     if !lead.name.is_empty() {
-        page.line((center + direction * half, row), (rail, row), color, 1.05);
+        page.line(
+            (center + direction * half, row),
+            (rail, row),
+            color,
+            WIRE_WIDTH,
+        );
     }
     Ok(rail)
 }
@@ -1199,18 +1242,37 @@ fn draw_device(
     let ((_, top, _, _), (above, below)) = block.margins(scale);
     if !block.compact_caption {
         let heading = &block.heading;
-        if heading.has_rotation() {
-            heading.draw(page, (center - heading.width() / 2.0, y + 3.0), INK);
+        let title_color = block.title_style.text_color.as_deref().unwrap_or(INK);
+        if let Some(label) = &block.title_box {
+            let cy = y + 3.0 + label.size(false).1 / 2.0;
+            paint_label_box(page, (center, cy), false, (block.title_style, INK), label);
+            if heading.has_rotation() {
+                heading.draw(
+                    page,
+                    (center - heading.width() / 2.0, cy - heading.height() / 2.0),
+                    title_color,
+                );
+            } else {
+                page.text(
+                    (center, cy + center_to_baseline(&heading.text, heading.font)),
+                    &heading.text,
+                    heading.font,
+                    title_color,
+                    Align::Middle,
+                );
+            }
+        } else if heading.has_rotation() {
+            heading.draw(page, (center - heading.width() / 2.0, y + 3.0), title_color);
         } else {
             page.text(
                 (center, y + 19.0),
                 &heading.text,
                 heading.font,
-                INK,
+                title_color,
                 Align::Middle,
             );
         }
-        let title_extra = heading.height_beyond(19.0);
+        let title_extra = block.heading_extra();
         if caption.has_rotation() {
             caption.draw(page, (caption_x, y + 25.0 + title_extra), MUTED);
         } else {
@@ -1232,8 +1294,46 @@ fn draw_device(
         h: h * scale,
     };
     match &block.template.asset {
-        Asset::Symbol(svg) => page.symbol(frame, scale, svg, false)?,
-        Asset::Photograph(photo) => page.rotated_photo(frame, photo, block.template.rotation)?,
+        Asset::Symbol(svg) => {
+            if block.template.has_component_terminals()
+                && block.groups.iter().any(|group| !group.is_empty())
+            {
+                let artwork = block.template.mounted_symbol(|pin| {
+                    block
+                        .groups
+                        .iter()
+                        .flatten()
+                        .any(|lead| lead.anchor.pin == pin)
+                })?;
+                page.symbol(frame, scale, &artwork.svg, false)?;
+                page.terminal_wires(
+                    &artwork.terminal_leads,
+                    |(x, y)| (frame.x + x * scale, frame.y + y * scale),
+                    &plan.external,
+                );
+            } else {
+                page.symbol(frame, scale, svg, false)?;
+            }
+        }
+        Asset::Photograph(photo) => {
+            if let Some(style) = block.photo_style {
+                use crate::project::ModuleShape;
+                let radius = match style.shape {
+                    Some(ModuleShape::Rect) => 0.0,
+                    Some(ModuleShape::RoundedRect) => style.body.radius.unwrap_or(5.0).min(4.0),
+                    _ => style.body.radius.unwrap_or_default().min(4.0),
+                };
+                let (x, y, w, h) = (frame.x - 4.0, frame.y - 4.0, frame.w + 8.0, frame.h + 8.0);
+                let fill = style.body.fill.as_deref().unwrap_or("none");
+                let stroke = style.body.stroke.as_deref().unwrap_or(RULE);
+                let width = style.body.stroke_width.unwrap_or(1.0).min(4.0);
+                write!(
+                    page.0,
+                    r#"<rect x="{x}" y="{y}" width="{w}" height="{h}" rx="{radius}" fill="{fill}" stroke="{stroke}" stroke-width="{width}"/>"#
+                )?;
+            }
+            page.rotated_photo(frame, photo, block.template.rotation)?;
+        }
     }
     if block.compact_caption {
         if caption.has_rotation() {
@@ -1329,7 +1429,22 @@ fn draw_device(
             } else {
                 page.wire(start, elbow, (rail, row), &plan.external);
             }
-            if !lead.name.is_empty() {
+            let text_color = lead
+                .label_style
+                .and_then(|style| style.text_color.as_deref())
+                .unwrap_or(&plan.external);
+            if let (Some(style), Some(label)) = (lead.label_style, lead.label_box(block.font_size))
+            {
+                draw_label_box(
+                    page,
+                    (rail, row),
+                    (direction, 0.0),
+                    false,
+                    (lead.name, block.font_size),
+                    (style, &plan.external),
+                    label,
+                );
+            } else if !lead.name.is_empty() {
                 page.text(
                     (
                         rail + direction * 5.0,
@@ -1337,7 +1452,7 @@ fn draw_device(
                     ),
                     lead.name,
                     block.font_size,
-                    &plan.external,
+                    text_color,
                     align,
                 );
             }
@@ -1548,10 +1663,10 @@ fn stage(path: &Path, bytes: &[u8]) -> Result<tempfile::NamedTempFile> {
 }
 
 fn collect_text(element: &xmltree::Element, output: &mut Vec<String>) {
-    if element.name == "text" {
-        if let Some(content) = element.get_text() {
-            output.push(content.into_owned());
-        }
+    if element.name == "text"
+        && let Some(content) = element.get_text()
+    {
+        output.push(content.into_owned());
     }
     for child in element
         .children
@@ -1562,22 +1677,40 @@ fn collect_text(element: &xmltree::Element, output: &mut Vec<String>) {
     }
 }
 
-pub fn write_svg(pages: &[Page], output: &Path) -> Result<Vec<PathBuf>> {
+pub fn write_svg(pages: &[Page], output: &Path, input: &Path) -> Result<Vec<PathBuf>> {
     let stem = output
         .file_stem()
         .context("输出路径缺少文件名")?
         .to_string_lossy();
-    let mut outputs = Vec::new();
-    for (number, page) in pages.iter().enumerate() {
-        let output = if pages.len() == 1 {
-            output.to_path_buf()
-        } else {
-            output.with_file_name(format!(
-                "{stem}-p{:02}.{}",
-                number + 1,
-                output.extension().unwrap().to_string_lossy()
-            ))
-        };
+    let paths: Vec<_> = (0..pages.len())
+        .map(|number| {
+            if pages.len() == 1 {
+                output.to_path_buf()
+            } else {
+                output.with_file_name(format!(
+                    "{stem}-p{:02}.{}",
+                    number + 1,
+                    output.extension().unwrap().to_string_lossy()
+                ))
+            }
+        })
+        .collect();
+    for path in &paths {
+        ensure!(
+            !crate::same_path(input, path),
+            "输出路径与输入工程冲突 {}",
+            path.display()
+        );
+        if let Some(kind) = output_file_type(path)? {
+            ensure!(
+                kind.is_file() || kind.is_symlink(),
+                "输出路径应为文件 {}",
+                path.display()
+            );
+        }
+    }
+    let mut staged = Vec::new();
+    for (page, path) in pages.iter().zip(&paths) {
         let mut text = Vec::new();
         collect_text(&xmltree::Element::parse(page.svg.as_bytes())?, &mut text);
         let mut svg = tree(page)?.to_string(&usvg::WriteOptions::default());
@@ -1590,16 +1723,75 @@ pub fn write_svg(pages: &[Page], output: &Path) -> Result<Vec<PathBuf>> {
                 escaped(&text.join("\n"))
             ),
         );
-        let temporary = stage(&output, svg.as_bytes())?;
-        outputs.push((temporary, output));
+        staged.push(stage(path, svg.as_bytes())?);
     }
-    outputs
-        .into_iter()
-        .map(|(temp, path)| {
-            temp.persist(&path)?;
-            Ok(path)
-        })
-        .collect()
+    if paths.len() == 1 {
+        staged.pop().unwrap().persist(&paths[0])?;
+    } else {
+        publish_pages(&paths, staged)?;
+    }
+    Ok(paths)
+}
+
+fn output_file_type(path: &Path) -> Result<Option<fs::FileType>> {
+    match fs::symlink_metadata(path) {
+        Ok(metadata) => Ok(Some(metadata.file_type())),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error).with_context(|| format!("无法检查输出路径 {}", path.display())),
+    }
+}
+
+fn publish_pages(paths: &[PathBuf], staged: Vec<tempfile::NamedTempFile>) -> Result<()> {
+    let backups = tempfile::tempdir_in(parent(&paths[0]))?;
+    let mut committed = Vec::new();
+    let result = (|| -> Result<()> {
+        for (index, (path, temporary)) in paths.iter().zip(staged).enumerate() {
+            let backup = match output_file_type(path)? {
+                Some(kind) => {
+                    ensure!(
+                        kind.is_file() || kind.is_symlink(),
+                        "输出路径应为文件 {}",
+                        path.display()
+                    );
+                    let backup = backups.path().join(index.to_string());
+                    fs::rename(path, &backup)?;
+                    Some(backup)
+                }
+                None => None,
+            };
+            committed.push((path, backup, false));
+            temporary.persist(path)?;
+            committed.last_mut().unwrap().2 = true;
+        }
+        Ok(())
+    })();
+    if let Err(error) = result {
+        let mut failures = Vec::new();
+        for (path, backup, written) in committed.into_iter().rev() {
+            let restored = (|| -> std::io::Result<()> {
+                if written {
+                    fs::remove_file(path)?;
+                }
+                if let Some(backup) = backup {
+                    fs::rename(backup, path)?;
+                }
+                Ok(())
+            })();
+            if let Err(rollback) = restored {
+                failures.push(format!("{}: {rollback}", path.display()));
+            }
+        }
+        if !failures.is_empty() {
+            let recovery = backups.keep();
+            return Err(error).context(format!(
+                "恢复输出失败，备份位于 {}。{}",
+                recovery.display(),
+                failures.join(", ")
+            ));
+        }
+        return Err(error);
+    }
+    Ok(())
 }
 
 pub fn write_pdf(pages: &[Page], output: &Path) -> Result<()> {
@@ -1643,4 +1835,391 @@ pub fn write_pdf(pages: &[Page], output: &Path) -> Result<()> {
     }
     stage(output, &pdf.finish())?.persist(output)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn boxed_ordinary_leads_reflow_pins_and_leave_both_modules_straight() -> Result<()> {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../projects/中盛模块样式/黑白线框/project.json");
+        let plan = crate::project::load(&path)?;
+        assert!(plan.lead_groups.is_empty());
+        let (device, original) = &plan.devices[1];
+        let reflowed = drawing_template(device, original, &plan)?.context("没有重排采集模块")?;
+        let gap = |template: &Template| -> f32 {
+            let y = |pin| {
+                template
+                    .anchors
+                    .iter()
+                    .find(|anchor| anchor.pin == pin)
+                    .unwrap()
+                    .y
+            };
+            y("V1-") - y("V1+")
+        };
+        assert!(gap(&reflowed) > gap(original));
+        let pages = compose(&plan)?;
+        let svg = xmltree::Element::parse(pages[0].svg.as_bytes())?;
+        let leads: Vec<_> = svg
+            .children
+            .iter()
+            .filter_map(xmltree::XMLNode::as_element)
+            .filter(|node| {
+                node.attributes
+                    .get("stroke-width")
+                    .is_some_and(|width| width == "1.05")
+            })
+            .collect();
+        assert_eq!(leads.len(), plan.members.len());
+        assert!(
+            leads
+                .iter()
+                .all(|line| line.name == "line" && line.attributes["y1"] == line.attributes["y2"])
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn derived_svg_paths_cannot_replace_the_project() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let output = directory.path().join("wiring.svg");
+        let input = directory.path().join("wiring-p01.svg");
+        fs::write(&input, "project input")?;
+        let pages: Vec<_> = (0..2)
+            .map(|_| Page {
+                title: String::new(),
+                project_title: String::new(),
+                source: String::new(),
+                svg: String::new(),
+            })
+            .collect();
+        let error = write_svg(&pages, &output, &input).unwrap_err();
+        assert!(error.to_string().contains("输出路径与输入工程冲突"));
+        assert_eq!(fs::read_to_string(input)?, "project input");
+        assert!(!directory.path().join("wiring-p02.svg").exists());
+        Ok(())
+    }
+
+    #[test]
+    fn failed_publish_restores_replaced_pages_and_removes_new_pages() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let paths: Vec<_> = (1..=3)
+            .map(|i| directory.path().join(format!("wiring-p{i:02}.svg")))
+            .collect();
+        fs::write(&paths[0], "previous page")?;
+        fs::create_dir(&paths[2])?;
+        let staged = paths
+            .iter()
+            .map(|path| stage(path, b"new page"))
+            .collect::<Result<Vec<_>>>()?;
+        assert!(publish_pages(&paths, staged).is_err());
+        assert_eq!(fs::read_to_string(&paths[0])?, "previous page");
+        assert!(!paths[1].exists());
+        assert!(paths[2].is_dir());
+        Ok(())
+    }
+
+    #[test]
+    fn mixed_leads_keep_pin_height_until_component_captions_need_room() -> Result<()> {
+        let template = crate::library::load("电阻@1", None, None, ACCENT)?;
+        let [near, far] = template.component_anchors().unwrap();
+        let anchor = &template.anchors[near];
+        let ordinary = || Lead {
+            anchor,
+            name: "PS1-1",
+            component: None,
+            label_style: None,
+        };
+        let attached = || Lead {
+            anchor,
+            name: "DUT-TP1",
+            label_style: None,
+            component: Some(InlinePart {
+                template: &template,
+                near: anchor,
+                far: &template.anchors[far],
+                caption: Caption::fields(&[("R1 电阻 1 kΩ", 0)], " ", COMPONENT_FONT),
+            }),
+        };
+        let leads = [ordinary(), attached(), ordinary(), attached()];
+        let straight = [60.0, 68.3, 76.6, 98.225];
+        assert_eq!(
+            lead_rows(&leads, straight.into_iter(), 55.0, 140.0, 9.0, 8.0),
+            straight
+        );
+
+        let close = [60.0, 68.3, 76.6, 85.0];
+        let rows = lead_rows(&leads, close.into_iter(), 55.0, 140.0, 9.0, 8.0);
+        assert_eq!(&rows[..3], &close[..3]);
+        assert!(rows[3] > close[3]);
+        Ok(())
+    }
+
+    #[test]
+    fn feedback_group_straightens_leads_by_spacing_the_module_pins() -> Result<()> {
+        let project = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../projects/zhongsheng-voltage/project-feedback-filter.json");
+        let plan = crate::project::load(&project)?;
+        let (device, original) = &plan.devices[0];
+        let adjusted = reflow_template(device, original, &plan)?.context("缺少重排后的符号")?;
+        assert!(adjusted.size.1 > original.size.1);
+        let block = Block::new(device, &adjusted, &plan)?;
+        let side = block.group_sides[1].as_ref().context("缺少引线组")?;
+        let minimum = adjusted.public["min_scale"].as_f64().unwrap() as f32;
+        assert!(side.minimum_scale()? <= minimum + 0.001);
+
+        let pages = compose(&plan)?;
+        let svg = &pages[0].svg;
+        assert!(!svg.contains("<polyline"));
+        assert!(svg.contains("matrix(0 1 -1 0 0 0)"));
+        assert_eq!(svg.matches(r#"r="1.8" fill="#).count(), 2);
+        assert_eq!(
+            plan.nets["M1-A1+"],
+            serde_json::json!(["M1.A1+", "R1.2", "C1.1"])
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn grouped_top_and_bottom_pins_draw_vertical_series_and_horizontal_bridge() -> Result<()> {
+        let project = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../projects/zhongsheng-voltage/project-feedback-filter.json");
+        let mut plan = crate::project::load(&project)?;
+        for (side, y) in [(Side::Top, 2.0), (Side::Bottom, 68.0)] {
+            let template = &mut plan.devices[0].1;
+            template.adjustable_pins = false;
+            template.size = (310.0, 70.0);
+            let mut artwork = String::from(
+                r##"<svg viewBox="0 0 310 70"><rect x="5" y="7" width="300" height="56" fill="#fff" stroke="#1c5c94"/>"##,
+            );
+            for (i, pin) in ["A1+", "A1-", "A2+", "A2-"].into_iter().enumerate() {
+                let anchor = template
+                    .anchors
+                    .iter_mut()
+                    .find(|anchor| anchor.pin == pin)
+                    .unwrap();
+                (anchor.x, anchor.y, anchor.side) = (10.0 + i as f32 * 95.0, y, side);
+                let inside = if side == Side::Top { 7.0 } else { 63.0 };
+                write!(
+                    artwork,
+                    r##"<line x1="{}" y1="{y}" x2="{}" y2="{inside}" stroke="#1c5c94"/>"##,
+                    anchor.x, anchor.x
+                )?;
+            }
+            artwork.push_str("</svg>");
+            template.asset = Asset::Symbol(artwork);
+            let pages = compose(&plan)?;
+            let svg = &pages[0].svg;
+            assert!(!svg.contains("<polyline"));
+            let series = if side == Side::Top {
+                "matrix(0 1 -1 0 0 0)"
+            } else {
+                "matrix(0 -1 1 0 0 0)"
+            };
+            assert_eq!(svg.matches(series).count(), 2);
+            assert_eq!(svg.matches("matrix(1 0 0 1 0 0)").count(), 1);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn rotating_a_tall_module_fits_the_page_and_preserves_the_nets() -> Result<()> {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../projects/zhongsheng-voltage/project-feedback-filter.json");
+        let mut project: serde_json::Value = serde_json::from_slice(&std::fs::read(path)?)?;
+        project["instances"][0]["layout"] = serde_json::json!({"height": 500});
+        let temp = tempfile::NamedTempFile::new()?;
+        std::fs::write(temp.path(), serde_json::to_vec(&project)?)?;
+        let tall = crate::project::load(temp.path())?;
+        assert!(compose(&tall).is_err());
+
+        project["instances"][0]["rotation"] = serde_json::json!(90);
+        std::fs::write(temp.path(), serde_json::to_vec(&project)?)?;
+        let rotated = crate::project::load(temp.path())?;
+        let (device, template) = &rotated.devices[0];
+        let oriented = drawing_template(device, template, &rotated)?.context("缺少旋转符号")?;
+        assert!(oriented.size.0 >= 500.0 && oriented.size.1 < 500.0);
+        assert!(
+            oriented
+                .anchors
+                .iter()
+                .any(|anchor| anchor.pin == "A1+" && anchor.side == Side::Bottom)
+        );
+        let pages = compose(&rotated)?;
+        assert!(!pages[0].svg.contains("<polyline"));
+        assert_eq!(tall.nets, rotated.nets);
+        Ok(())
+    }
+
+    #[test]
+    fn turning_a_long_note_fits_the_page_without_turning_the_part_identity() -> Result<()> {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../projects/zhongsheng-voltage/project-feedback-filter.json");
+        let mut project: serde_json::Value = serde_json::from_slice(&std::fs::read(path)?)?;
+        let note = "10 kΩ / 1% / Noise filter / Noise filter / Noise filter / CH1";
+        project["instances"][0]["layout"] = serde_json::json!({"width": 550});
+        project["instances"][1]["note"] = serde_json::json!(note);
+        let temp = tempfile::NamedTempFile::new()?;
+        std::fs::write(temp.path(), serde_json::to_vec(&project)?)?;
+        let horizontal = crate::project::load(temp.path())?;
+        assert!(compose(&horizontal).is_err());
+
+        project["instances"][1]["note_rotation"] = serde_json::json!(90);
+        std::fs::write(temp.path(), serde_json::to_vec(&project)?)?;
+        let vertical = crate::project::load(temp.path())?;
+        let pages = compose(&vertical)?;
+        assert!(pages[0].svg.contains("rotate(90)"));
+        assert!(pages[0].svg.contains(">R1</text>"));
+        assert!(pages[0].svg.contains(">电阻</text>"));
+        assert_eq!(horizontal.nets, vertical.nets);
+        Ok(())
+    }
+
+    #[test]
+    fn mounted_captions_follow_the_axis_and_module_titles_stay_horizontal() -> Result<()> {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../projects/zhongsheng-voltage/project-feedback-filter.json");
+        let mut project: serde_json::Value = serde_json::from_slice(&std::fs::read(path)?)?;
+        project["text_rotation"] = serde_json::json!("follow");
+        project["instances"][0]["rotation"] = serde_json::json!(90);
+        project["instances"][1]["reference_rotation"] = serde_json::json!(0);
+        let temp = tempfile::NamedTempFile::new()?;
+        std::fs::write(temp.path(), serde_json::to_vec(&project)?)?;
+        let plan = crate::project::load(temp.path())?;
+        let pages = compose(&plan)?;
+        let svg = &pages[0].svg;
+        let rotated: Vec<_> = svg
+            .split("rotate(90)")
+            .skip(1)
+            .filter_map(|part| part.split("</g>").next())
+            .collect();
+        assert!(
+            rotated
+                .iter()
+                .any(|part| part.contains(">电阻 10 kΩ</text>"))
+        );
+        for label in ["M1   中盛电压采集模块", "2通道", "R1", "C1 电容 100 nF"] {
+            let text = format!(">{label}</text>");
+            assert!(svg.contains(&text) && !rotated.iter().any(|part| part.contains(&text)));
+        }
+        assert!(!svg.contains("rotate(180)") && !svg.contains("rotate(270)"));
+        Ok(())
+    }
+
+    #[test]
+    fn net_labels_follow_the_last_segment_with_per_net_override() -> Result<()> {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../projects/zhongsheng-voltage/project-feedback-filter.json");
+        let mut project: serde_json::Value = serde_json::from_slice(&std::fs::read(path)?)?;
+        project["instances"][0]["rotation"] = serde_json::json!(90);
+        project["net_label_rotation"] = serde_json::json!("follow");
+        project["nets"][1]["label_rotation"] = serde_json::json!("horizontal");
+        let temp = tempfile::NamedTempFile::new()?;
+        std::fs::write(temp.path(), serde_json::to_vec(&project)?)?;
+        let plan = crate::project::load(temp.path())?;
+        let pages = compose(&plan)?;
+        let svg = &pages[0].svg;
+        let labels: Vec<_> = svg
+            .split("rotate(90)")
+            .skip(1)
+            .filter_map(|part| part.split("</g>").next())
+            .collect();
+        assert_eq!(
+            labels
+                .iter()
+                .filter(|part| part.contains(">DUT-TP21A</text>"))
+                .count(),
+            2
+        );
+        assert!(labels.iter().any(|part| part.contains(">DUT-J1-25</text>")));
+        assert!(svg.contains(">DUT-J1-26</text>"));
+        assert!(!labels.iter().any(|part| part.contains(">DUT-J1-26</text>")));
+        Ok(())
+    }
+
+    #[test]
+    fn boxed_net_labels_join_leads_and_preserve_the_netlist() -> Result<()> {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../projects/网络标签/project.json");
+        let plan = crate::project::load(&path)?;
+        let pages = compose(&plan)?;
+        let svg = xmltree::Element::parse(pages[0].svg.as_bytes())?;
+        let labels: Vec<_> = svg
+            .children
+            .iter()
+            .filter_map(xmltree::XMLNode::as_element)
+            .filter(|element| element.name == "rect" && element.attributes.contains_key("rx"))
+            .collect();
+        assert_eq!(labels.len(), 4);
+        for label in labels {
+            let number = |field: &str| label.attributes[field].parse::<f32>().unwrap();
+            let (x, y, w, h) = (number("x"), number("y"), number("width"), number("height"));
+            let half_stroke = number("stroke-width") / 2.0;
+            let target_y = y + h / 2.0;
+            assert!(
+                svg.children
+                    .iter()
+                    .filter_map(xmltree::XMLNode::as_element)
+                    .any(|element| {
+                        if element.name != "polyline" {
+                            return false;
+                        }
+                        let Some((end_x, end_y)) = element.attributes["points"]
+                            .split_whitespace()
+                            .last()
+                            .and_then(|point| point.split_once(','))
+                        else {
+                            return false;
+                        };
+                        let (end_x, end_y) =
+                            (end_x.parse::<f32>().unwrap(), end_y.parse::<f32>().unwrap());
+                        (end_y - target_y).abs() < 0.01
+                            && ((end_x - (x - half_stroke)).abs() < 0.01
+                                || (end_x - (x + w + half_stroke)).abs() < 0.01)
+                    })
+            );
+        }
+        let mut project: serde_json::Value = serde_json::from_slice(&std::fs::read(path)?)?;
+        project.as_object_mut().unwrap().remove("net_label_style");
+        for net in project["nets"].as_array_mut().unwrap() {
+            net.as_object_mut().unwrap().remove("label_style");
+        }
+        let temp = tempfile::NamedTempFile::new()?;
+        std::fs::write(temp.path(), serde_json::to_vec(&project)?)?;
+        assert_eq!(plan.nets, crate::project::load(temp.path())?.nets);
+        Ok(())
+    }
+
+    #[test]
+    fn module_styles_from_project_keep_shared_template_anchors() -> Result<()> {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../projects/器件样式预览/project-module-style.json");
+        let plan = crate::project::load(&path)?;
+        let [(first, flat), (second, rounded)] = plan.devices.as_slice() else {
+            panic!("示例需要两个模块实例");
+        };
+        assert_eq!(first.template, second.template);
+        let original = crate::library::load(&first.template, None, None, &plan.internal)?;
+        for template in [flat, rounded] {
+            assert_eq!(template.size, original.size);
+            assert!(
+                template
+                    .anchors
+                    .iter()
+                    .zip(&original.anchors)
+                    .all(|(a, b)| {
+                        (a.pin.as_str(), a.x, a.y, a.side) == (b.pin.as_str(), b.x, b.y, b.side)
+                    })
+            );
+        }
+        let pages = compose(&plan)?;
+        assert_eq!(pages.len(), 1);
+        for color in ["#FFF7B2", "#A00000", "#E6F1FF", "#4078A5", "#21577F"] {
+            assert!(pages[0].svg.contains(color), "{color}");
+        }
+        assert_eq!(plan.nets["VOUT2+"], serde_json::json!(["PS2.+V"]));
+        Ok(())
+    }
 }

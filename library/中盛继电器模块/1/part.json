@@ -1,6 +1,7 @@
 {
   "id": "中盛继电器模块",
   "version": 1,
+  "module_body": true,
   "name": "中盛继电器模块",
   "model_locked": true,
   "fields": {

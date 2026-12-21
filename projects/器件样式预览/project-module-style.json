@@ -1,0 +1,51 @@
+{
+  "version": 2,
+  "title": "工程配置生成的模块样式",
+  "sheets": [{"id": "P01", "title": "同一模板的两种模块样式"}],
+  "module_style": {
+    "shape": "rect",
+    "fill": "#FFF7B2",
+    "stroke": "#A00000",
+    "stroke_width": 1.2
+  },
+  "net_label_style": {
+    "shape": "rect",
+    "fill": "#F3F7FB",
+    "stroke": "#8C9EAE",
+    "text_color": "#304A60"
+  },
+  "instances": [
+    {"id": "ps1", "template": "开关电源@1", "reference": "PS1", "sheet": "P01"},
+    {
+      "id": "ps2",
+      "template": "开关电源@1",
+      "reference": "PS2",
+      "sheet": "P01",
+      "module_style": {
+        "shape": "rounded_rect",
+        "fill": "#E6F1FF",
+        "stroke": "#4078A5",
+        "radius": 12,
+        "title": {
+          "shape": "pill",
+          "fill": "#21577F",
+          "stroke": "none",
+          "text_color": "#FFFFFF",
+          "padding_x": 8
+        }
+      }
+    }
+  ],
+  "nets": [
+    {"name": "AC1-L", "members": ["ps1.L"], "external": true},
+    {"name": "AC1-N", "members": ["ps1.N"], "external": true},
+    {"name": "AC1-PE", "members": ["ps1.PE"], "external": true},
+    {"name": "VOUT1+", "members": ["ps1.+V"], "external": true},
+    {"name": "VOUT1-", "members": ["ps1.-V"], "external": true},
+    {"name": "AC2-L", "members": ["ps2.L"], "external": true},
+    {"name": "AC2-N", "members": ["ps2.N"], "external": true},
+    {"name": "AC2-PE", "members": ["ps2.PE"], "external": true},
+    {"name": "VOUT2+", "members": ["ps2.+V"], "external": true},
+    {"name": "VOUT2-", "members": ["ps2.-V"], "external": true}
+  ]
+}
