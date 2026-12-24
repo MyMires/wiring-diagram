@@ -1,0 +1,50 @@
+{
+  "model": "{ports} 口 · {power}",
+  "width": 154,
+  "pitch": 12,
+  "first_y": 10,
+  "sections": {
+    "left": [
+      {
+        "pins": [
+          "UP"
+        ]
+      },
+      {
+        "when": {
+          "power": "有源"
+        },
+        "pins": [
+          "PWR"
+        ]
+      }
+    ],
+    "right": [
+      {
+        "parameter": "ports",
+        "numbers": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10,
+          11,
+          12,
+          13,
+          14,
+          15,
+          16
+        ],
+        "pins": [
+          "USB{n}"
+        ],
+        "separate_channels": true
+      }
+    ]
+  }
+}

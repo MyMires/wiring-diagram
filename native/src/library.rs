@@ -76,7 +76,7 @@ pub struct Template {
     pub rotation: u16,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SymbolLayout {
     width: Option<f32>,
@@ -527,6 +527,23 @@ pub fn load_with_layout(
         }
         variant |= value != default;
         counts.insert(name.clone(), value.clone());
+    }
+
+    if model == "中盛继电器模块" {
+        ensure!(
+            count(&counts, "channel_start")? <= count(&counts, "channel_end")?,
+            "显示起始通道不能大于结束通道"
+        );
+    }
+    if model == "中盛继电器模块"
+        && (count(&counts, "inputs")? > 16 || count(&counts, "outputs")? > 16)
+    {
+        for n in 17..=64 {
+            for prefix in ["X", "NO", "COM", "NC"] {
+                let pin = format!("{prefix}{n}");
+                ports.insert(pin.clone(), json!({"id": pin, "name": pin}));
+            }
+        }
     }
 
     let symbol = folder.join("symbol.svg");
@@ -1128,16 +1145,38 @@ fn channel_symbol(
             {
                 continue;
             }
-            let labels = array(section, "pins")?
-                .iter()
-                .map(|pin| pin.as_str().context("端子应为文本"))
-                .collect::<Result<Vec<_>>>()?;
+            if let Some(name) = section["when_nonzero"].as_str()
+                && count(counts, name)? == 0
+            {
+                continue;
+            }
+            let mut labels = Vec::new();
+            for pin in array(section, "pins")? {
+                let pin = pin.as_str().context("端子应为文本")?;
+                if let Some(when) = section["pin_conditions"].get(pin)
+                    && !matches_parameters(when, counts)?
+                {
+                    continue;
+                }
+                labels.push(pin);
+            }
             let groups = if let Some(parameter) = section["parameter"].as_str() {
                 let count = count(counts, parameter)?;
-                let half = (count + 1) / 2;
+                let start = counts
+                    .get("channel_start")
+                    .and_then(Value::as_i64)
+                    .unwrap_or(1);
+                let end = count.min(
+                    counts
+                        .get("channel_end")
+                        .and_then(Value::as_i64)
+                        .unwrap_or(count),
+                );
+                let half = start + (end - start + 2).max(0) / 2 - 1;
                 let numbers: Vec<_> = match section["half"].as_str() {
-                    Some("upper") => ((half + 1)..=count).collect(),
-                    Some("lower") => (1..=half).rev().collect(),
+                    Some("upper") if end >= start => ((half + 1)..=end).collect(),
+                    Some("lower") if end >= start => (start..=half).rev().collect(),
+                    Some("upper" | "lower") => Vec::new(),
                     _ => array(section, "numbers")?
                         .iter()
                         .filter_map(Value::as_i64)
@@ -1146,6 +1185,18 @@ fn channel_symbol(
                 };
                 numbers
                     .iter()
+                    .filter(|n| {
+                        counts
+                            .get("channel_start")
+                            .and_then(Value::as_i64)
+                            .is_none_or(|start| **n >= start)
+                    })
+                    .filter(|n| {
+                        counts
+                            .get("channel_end")
+                            .and_then(Value::as_i64)
+                            .is_none_or(|end| **n <= end)
+                    })
                     .map(|n| {
                         labels
                             .iter()
@@ -1383,6 +1434,107 @@ mod tests {
         }
         let invalid = json!({"inputs": 0, "outputs": 0});
         assert!(load(name, None, Some(&invalid), color).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn zhongsheng_relay_supports_64_channels_and_optional_nc() -> Result<()> {
+        for has_nc in [false, true] {
+            let parameters = json!({"inputs": 64, "outputs": 64, "has_nc": has_nc});
+            let part = load("中盛继电器模块@1", None, Some(&parameters), "#1C5C94")?;
+            let pins: HashSet<_> = part
+                .anchors
+                .iter()
+                .map(|anchor| anchor.pin.as_str())
+                .collect();
+            for n in 1..=64 {
+                assert!(pins.contains(format!("X{n}").as_str()));
+                assert!(pins.contains(format!("NO{n}").as_str()));
+                assert!(pins.contains(format!("COM{n}").as_str()));
+                assert_eq!(pins.contains(format!("NC{n}").as_str()), has_nc);
+            }
+        }
+        assert!(
+            load(
+                "中盛继电器模块@1",
+                None,
+                Some(&json!({"outputs": 65})),
+                "#1C5C94"
+            )
+            .is_err()
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn zhongsheng_channel_range_retains_original_numbers() -> Result<()> {
+        let parameters = json!({"inputs": 0, "outputs": 64, "has_nc": false, "channel_start": 17, "channel_end": 32});
+        let part = load("中盛继电器模块@1", None, Some(&parameters), "#1C5C94")?;
+        let pins: HashSet<_> = part
+            .anchors
+            .iter()
+            .map(|anchor| anchor.pin.as_str())
+            .collect();
+        assert!(pins.contains("NO17") && pins.contains("COM32"));
+        assert!(!pins.contains("NO16") && !pins.contains("NO33"));
+        assert!(
+            load(
+                "中盛继电器模块@1",
+                None,
+                Some(&json!({"channel_start": 33, "channel_end": 32})),
+                "#1C5C94"
+            )
+            .is_err()
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn relay_segment_balances_outputs_on_both_sides() -> Result<()> {
+        for (start, end) in [(1, 32), (33, 64)] {
+            let params = json!({"inputs": 0, "outputs": 64, "has_nc": false, "channel_start": start, "channel_end": end});
+            let part = load("中盛继电器模块@1", None, Some(&params), "#1C5C94")?;
+            for side in [Side::Left, Side::Right] {
+                assert_eq!(
+                    part.anchors
+                        .iter()
+                        .filter(|anchor| anchor.side == side && anchor.pin.starts_with("NO"))
+                        .count(),
+                    16
+                );
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn usb_hub_supports_active_passive_and_port_counts() -> Result<()> {
+        for ports in [1, 4, 16] {
+            for power in ["有源", "无源"] {
+                let params = json!({"ports": ports, "power": power});
+                let hub = load("USB-HUB@1", None, Some(&params), "#1C5C94")?;
+                let pins: HashSet<_> = hub
+                    .anchors
+                    .iter()
+                    .map(|anchor| anchor.pin.as_str())
+                    .collect();
+                assert!(pins.contains("UP"));
+                assert_eq!(pins.contains("PWR"), power == "有源");
+                assert_eq!(
+                    pins.iter().filter(|pin| pin.starts_with("USB")).count(),
+                    ports
+                );
+                assert!(pins.contains(format!("USB{ports}").as_str()));
+                assert_eq!(hub.public["model"], format!("{ports} 口 · {power}"));
+            }
+        }
+        for params in [
+            json!({"ports": 0}),
+            json!({"ports": 17}),
+            json!({"power": "未知"}),
+        ] {
+            assert!(load("USB-HUB@1", None, Some(&params), "#1C5C94").is_err());
+        }
         Ok(())
     }
 

@@ -1617,12 +1617,25 @@ pub fn compose(plan: &Plan) -> Result<Vec<Page>> {
         page.line((32.0, 91.0), (810.0, 91.0), RULE, 0.65);
         page.text((32.0, 570.0), &plan.source, 9.0, MUTED, Align::Start);
         page.line((32.0, 550.0), (810.0, 550.0), RULE, 0.65);
-        let devices: Vec<_> = plan.devices.iter().enumerate()
-            .filter(|(i, (device, _))| device.sheet == sheet.id && device.inline_at.is_none() && !plan.grouped_devices.contains(i))
-            .map(|(_, entry)| entry).collect();
+        let mut devices = Vec::new();
+        for (index, (device, template)) in plan.devices.iter().enumerate() {
+            if device.inline_at.is_some() || plan.grouped_devices.contains(&index) { continue; }
+            if device.segments.is_empty() {
+                if device.sheet == sheet.id { devices.push((device.clone(), template.clone())); }
+            } else if let Some(segment) = device.segments.iter().find(|segment| segment.sheet == sheet.id) {
+                let mut part = device.clone();
+                let params = part.parameters.get_or_insert_with(|| serde_json::json!({})).as_object_mut().context("模块参数应为对象")?;
+                params.insert("channel_start".into(), serde_json::json!(segment.start));
+                params.insert("channel_end".into(), serde_json::json!(segment.end));
+                params.insert("show_interfaces".into(), serde_json::json!(segment.sheet == device.segments[0].sheet));
+                let mut symbol = crate::library::load_with_layout(&part.template, part.view.as_deref(), part.parameters.as_ref(), &plan.internal, part.layout.as_ref(), &[])?;
+                symbol.apply_module_style(&part.module_style)?;
+                devices.push((part, symbol));
+            }
+        }
         let adjusted = devices.iter().map(|(device, template)| drawing_template(device, template, plan))
             .collect::<Result<Vec<_>>>()?;
-        let blocks = devices.into_iter().zip(&adjusted).map(|((device, template), adjusted)|
+        let blocks = devices.iter().zip(&adjusted).map(|((device, template), adjusted)|
             Block::new(device, adjusted.as_ref().unwrap_or(template), plan)).collect::<Result<Vec<_>>>()?;
         ensure!(!blocks.is_empty(), "图页 {} 缺少配件", sheet.id);
         let edge = if sheet.photo.is_some() { 394.0 } else { 810.0 };

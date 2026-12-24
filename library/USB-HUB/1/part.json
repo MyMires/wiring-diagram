@@ -1,0 +1,121 @@
+{
+  "id": "USB-HUB",
+  "version": 1,
+  "module_body": true,
+  "name": "USB HUB",
+  "fields": {
+    "name": "显示名称",
+    "reference": "位号",
+    "note": "图面备注"
+  },
+  "parameters": {
+    "ports": {
+      "label": "下行接口数量",
+      "min": 1,
+      "max": 16,
+      "default": 4
+    },
+    "power": {
+      "label": "供电方式",
+      "choices": [
+        "无源",
+        "有源"
+      ],
+      "default": "无源"
+    }
+  },
+  "ports": [
+    {
+      "id": "UP",
+      "name": "上行 USB",
+      "kind": "connector"
+    },
+    {
+      "id": "PWR",
+      "name": "外接电源",
+      "kind": "connector"
+    },
+    {
+      "id": "USB1",
+      "name": "USB1",
+      "kind": "connector"
+    },
+    {
+      "id": "USB2",
+      "name": "USB2",
+      "kind": "connector"
+    },
+    {
+      "id": "USB3",
+      "name": "USB3",
+      "kind": "connector"
+    },
+    {
+      "id": "USB4",
+      "name": "USB4",
+      "kind": "connector"
+    },
+    {
+      "id": "USB5",
+      "name": "USB5",
+      "kind": "connector"
+    },
+    {
+      "id": "USB6",
+      "name": "USB6",
+      "kind": "connector"
+    },
+    {
+      "id": "USB7",
+      "name": "USB7",
+      "kind": "connector"
+    },
+    {
+      "id": "USB8",
+      "name": "USB8",
+      "kind": "connector"
+    },
+    {
+      "id": "USB9",
+      "name": "USB9",
+      "kind": "connector"
+    },
+    {
+      "id": "USB10",
+      "name": "USB10",
+      "kind": "connector"
+    },
+    {
+      "id": "USB11",
+      "name": "USB11",
+      "kind": "connector"
+    },
+    {
+      "id": "USB12",
+      "name": "USB12",
+      "kind": "connector"
+    },
+    {
+      "id": "USB13",
+      "name": "USB13",
+      "kind": "connector"
+    },
+    {
+      "id": "USB14",
+      "name": "USB14",
+      "kind": "connector"
+    },
+    {
+      "id": "USB15",
+      "name": "USB15",
+      "kind": "connector"
+    },
+    {
+      "id": "USB16",
+      "name": "USB16",
+      "kind": "connector"
+    }
+  ],
+  "min_scale": 0.8,
+  "note_append": true
+}

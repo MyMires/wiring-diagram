@@ -1,0 +1,83 @@
+{
+  "version": 2,
+  "title": "中盛继电器常开触点示例",
+  "source": "按通道编号示意，接线前核对实际设备",
+  "sheets": [
+    {
+      "id": "P01",
+      "title": "8 路常开触点"
+    }
+  ],
+  "instances": [
+    {
+      "id": "relay",
+      "template": "中盛继电器模块@1",
+      "reference": "K1",
+      "sheet": "P01",
+      "station": "01",
+      "parameters": {
+        "inputs": 0,
+        "outputs": 8,
+        "has_nc": false
+      }
+    }
+  ],
+  "nets": [
+    {
+      "name": "输出1",
+      "external": true,
+      "members": [
+        "relay.NO1"
+      ]
+    },
+    {
+      "name": "输出2",
+      "external": true,
+      "members": [
+        "relay.NO2"
+      ]
+    },
+    {
+      "name": "输出3",
+      "external": true,
+      "members": [
+        "relay.NO3"
+      ]
+    },
+    {
+      "name": "输出4",
+      "external": true,
+      "members": [
+        "relay.NO4"
+      ]
+    },
+    {
+      "name": "输出5",
+      "external": true,
+      "members": [
+        "relay.NO5"
+      ]
+    },
+    {
+      "name": "输出6",
+      "external": true,
+      "members": [
+        "relay.NO6"
+      ]
+    },
+    {
+      "name": "输出7",
+      "external": true,
+      "members": [
+        "relay.NO7"
+      ]
+    },
+    {
+      "name": "输出8",
+      "external": true,
+      "members": [
+        "relay.NO8"
+      ]
+    }
+  ]
+}

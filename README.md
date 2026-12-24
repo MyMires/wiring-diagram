@@ -41,7 +41,7 @@ CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUSTFLAGS="-C target-feature=+crt-static" \
 
 ## 工具版本
 
-当前源码版本为 `0.6.0`。支持项目级及实例级样式、自动拉开管脚间距并优先直出，以及串联和跨接元件的符号缩放。中盛电压采集模块第 2 版支持电压、电流和混合采集，可同时标注通道数、量程和站号。
+当前源码版本为 `0.7.0`。支持项目级及实例级样式、自动拉开管脚间距并优先直出，以及串联和跨接元件的符号缩放。中盛电压采集模块第 2 版支持电压、电流和混合采集，可同时标注通道数、量程和站号。
 
 工具版本采用 `主版本.次版本.修订号`。发布时同步更新 `wiring_version.py`、`native/Cargo.toml` 和锁文件。重新构建后，核对源码版和 Windows 版的 `--version`、EXE 文件属性及代表性工程出图。Git 标签 `v<版本号>` 指向已经验证的发布提交。[源码版本](wiring_version.py) · [原生构建配置](native/Cargo.toml)
 
@@ -66,6 +66,8 @@ CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUSTFLAGS="-C target-feature=+crt-static" \
 [`projects/zhongsheng-voltage`](projects/zhongsheng-voltage/) 是 16 入 16 出继电器板和 8 通道电压采集模块的单页接线。网络可使用中文原名。若参考图只给出本工程内的一个端子及外部网名，在该网络设置 `"external": true`，并保留本工程已知的端子。
 
 - 中盛继电器的输入、输出通道数和图面小字共用一组参数。零通道对应的端子和字样会省略。[六种配置工程](projects/zhongsheng-voltage/project-relay-variants.json) · [纯输入与纯输出](projects/zhongsheng-voltage/wiring-relay-variants-p01.svg) · [混合配置](projects/zhongsheng-voltage/wiring-relay-variants-p02.svg)
+- 中盛继电器支持最多 64 路输入和输出，并通过 `segments` 将同一模块按指定范围拆到不同图页；`has_nc` 可控制常闭触点。[64 路示例](projects/中盛继电器64路/project-64.json) · [第一页](projects/中盛继电器64路/wiring-64-p01.svg) · [配置说明](library/中盛继电器模块/1/README.md)
+- 通用 USB HUB 支持 1～16 个下行接口，可选择有源或无源。[模板说明](library/USB-HUB/1/README.md) · [示例图](projects/USB集线器示例/wiring.svg)
 - 中盛参数化工程展示站号和通道数设置。[工程](projects/zhongsheng-voltage/project-channels.json) · [接线图](projects/zhongsheng-voltage/wiring-channels.svg) · [继电器用法](library/中盛继电器模块/1/README.md) · [采集模块用法](library/中盛电压采集模块/1/README.md)
 - 中盛继电器串联示例将 100 Ω 和 1 kΩ 电阻画在模块两侧的端子引线上。[工程](projects/zhongsheng-voltage/project-inline.json) · [接线图](projects/zhongsheng-voltage/wiring-inline.svg)
 - 多配件示例在同一页展示开关电源、中盛继电器、电压采集模块、串联电阻和独立电容。[工程](projects/zhongsheng-voltage/project-multi-part.json) · [接线图](projects/zhongsheng-voltage/wiring-multi-part.svg)

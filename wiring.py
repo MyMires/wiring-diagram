@@ -58,7 +58,7 @@ FIELDS = ("name", "reference", "note")
 INSTANCE_FIELDS = {
     *FIELDS, "id", "sheet", "template", "view", "parameters", "layout", "rotation",
     "note_rotation", "reference_rotation", "name_rotation", "text_rotation", "station", "inline_at", "module_style",
-    "component_scale",
+    "component_scale", "segments",
 }
 MODULE_GAP = 12
 COMPONENT_SCALE = .4
@@ -231,17 +231,25 @@ def channel_symbol(layout, counts, sizing=None, clearances=()):
         for section in sections:
             if not matches_parameters(section.get("when", {}), counts):
                 continue
+            if "when_nonzero" in section and not counts[section["when_nonzero"]]:
+                continue
             groups = [section["pins"]]
             if "parameter" in section:
                 count = counts[section["parameter"]]
-                half = (count + 1) // 2
+                start = counts.get("channel_start", 1)
+                end = min(count, counts.get("channel_end", count))
+                half = start + (end - start + 2) // 2 - 1
                 if section.get("half") == "upper":
-                    numbers = range(half + 1, count + 1)
+                    numbers = range(half + 1, end + 1)
                 elif section.get("half") == "lower":
-                    numbers = range(half, 0, -1)
+                    numbers = range(half, start - 1, -1)
                 else:
                     numbers = [n for n in section["numbers"] if n <= count]
-                groups = [[pin.format(n=n) for pin in section["pins"]] for n in numbers]
+                if "channel_start" in counts:
+                    numbers = [n for n in numbers if counts["channel_start"] <= n <= counts["channel_end"]]
+                groups = [[pin.format(n=n) for pin in section["pins"]
+                           if matches_parameters(section.get("pin_conditions", {}).get(pin, {}), counts)]
+                          for n in numbers]
             if not groups:
                 continue
             if y != first_y:
@@ -460,6 +468,12 @@ def load_template(identity, view=None, parameters=None, *, internal_color=DEFAUL
         else:
             require(type(spec["default"]) is int and type(value) is int and spec["min"] <= value <= spec["max"],
                     f"{identity} 的 {key} 应为 {spec['min']}–{spec['max']} 的整数")
+    if model == "中盛继电器模块":
+        require(counts["channel_start"] <= counts["channel_end"], "显示起始通道不能大于结束通道")
+    if model == "中盛继电器模块" and (counts["inputs"] > 16 or counts["outputs"] > 16):
+        for n in range(17, 65):
+            for pin in (f"X{n}", f"NO{n}", f"COM{n}", f"NC{n}"):
+                ports[pin] = {"id": pin, "name": pin}
     variant = any(value != specs[key]["default"] for key, value in counts.items())
     require(sizing is None or (isinstance(sizing, dict)
             and sizing.keys() <= {"width", "height", "pin_spacing"}), "layout 应为尺寸和管脚间距对象")
@@ -769,6 +783,28 @@ def project_data(path):
             templates[ident] = load_template(
                 device["template"], device.get("view"), device.get("parameters"),
                 internal_color=data["colors"]["external"], sizing=device.get("layout"))
+    for ident, device in instances.items():
+        segments = device.get("segments", [])
+        require(isinstance(segments, list), "segments 应为数组")
+        if not segments:
+            continue
+        require(data["version"] == 2 and templates[ident].public["id"] == "中盛继电器模块", "segments 仅支持版本 2 的中盛继电器模块")
+        require(device.get("inline_at") is None and device.get("layout") is None and ident not in inline and ident not in groups and ident not in placed, "分段模块暂不支持组合元件、引线组或 layout")
+        params = device.get("parameters", {})
+        require("channel_start" not in params and "channel_end" not in params, "segments 不能与通道范围参数同时使用")
+        total = max(params.get("inputs", 16), params.get("outputs", 16))
+        covered, segment_sheets = set(), set()
+        require(isinstance(segments[0], dict) and segments[0].get("sheet") == device["sheet"], "首个分段图页应与设备图页一致")
+        for segment in segments:
+            require(isinstance(segment, dict) and segment.keys() == {"sheet", "start", "end"}, "分段应包含 sheet、start 和 end")
+            page, start, end = segment["sheet"], segment["start"], segment["end"]
+            require(isinstance(page, str) and page in sheets and page not in segment_sheets, "分段图页不存在或重复")
+            require(type(start) is int and type(end) is int and 1 <= start <= end <= total, "分段通道范围无效")
+            channels = set(range(start, end + 1))
+            require(covered.isdisjoint(channels), "分段通道重复")
+            covered.update(channels)
+            segment_sheets.add(page)
+        require(len(covered) == total, "分段必须覆盖全部通道")
     return data, sheets, instances, templates, nets, members, endpoint_names, inline, groups, placed
 
 
@@ -1909,7 +1945,16 @@ def compose(path):
             page.draw_line((32, 91), (810, 91), color=RULE, width=.65)
             text(page, 32, 570, data.get("source", ""), 9, color=MUTED)
             page.draw_line((32, 550), (810, 550), color=RULE, width=.65)
-            rows = [device for device in devices.values() if device["sheet"] == sheet]
+            rows = []
+            for original in devices.values():
+                segments = original.get("segments", [])
+                segment = next((part for part in segments if part["sheet"] == sheet), None)
+                if segment is not None:
+                    device = original.copy()
+                    device["parameters"] = {**device.get("parameters", {}), "channel_start": segment["start"], "channel_end": segment["end"], "show_interfaces": segment is segments[0]}
+                    rows.append(device)
+                elif not segments and original["sheet"] == sheet:
+                    rows.append(original)
             photo = sheets[sheet].get("photo")
             require(rows, f"图页 {sheet} 缺少配件")
             # shortcut: one photo column per sheet, extend when real drawings need several photos side by side.
@@ -1920,6 +1965,10 @@ def compose(path):
                 if device.get("inline_at") is not None or ident in placed:
                     continue
                 template = templates[ident]
+                if device.get("segments"):
+                    template = load_template(device["template"], device.get("view"), device.get("parameters"),
+                                             internal_color=data["colors"]["internal"], sizing=device.get("layout"))
+                    template = styled_template(template, device["module_style"])
                 rotation = device.get("rotation", 0)
                 template = rotate_template(template, rotation)
                 tags = {pin: name for pin in template.anchors

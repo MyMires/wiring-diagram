@@ -157,7 +157,7 @@ pub enum ModuleShape {
     RoundedRect,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct ModuleStyle {
     pub shape: Option<ModuleShape>,
     pub body: LabelStyle,
@@ -237,12 +237,14 @@ pub struct SheetPhoto {
     pub marks: Vec<Value>,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Device {
     pub id: String,
     pub reference: String,
     pub sheet: String,
+    #[serde(default)]
+    pub segments: Vec<Segment>,
     pub template: String,
     pub view: Option<String>,
     pub parameters: Option<Value>,
@@ -269,6 +271,14 @@ pub struct Device {
     module_style_spec: Option<Value>,
     #[serde(skip)]
     pub module_style: ModuleStyle,
+}
+
+#[derive(Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Segment {
+    pub sheet: String,
+    pub start: u64,
+    pub end: u64,
 }
 
 impl Device {
@@ -504,6 +514,53 @@ pub fn load(path: &Path) -> Result<Plan> {
             "{} 的 module_style.title 仅适用于有独立标题的模块",
             device.reference
         );
+        if !device.segments.is_empty() {
+            ensure!(
+                project.version == 2 && template.public["id"] == "中盛继电器模块",
+                "{} 的 segments 仅支持版本 2 的中盛继电器模块",
+                device.reference
+            );
+            ensure!(
+                device.inline_at.is_none() && device.layout.is_none(),
+                "{} 的分段不支持 inline_at 或 layout",
+                device.reference
+            );
+            let params = device.parameters.as_ref();
+            ensure!(
+                params.and_then(|p| p.get("channel_start")).is_none()
+                    && params.and_then(|p| p.get("channel_end")).is_none(),
+                "segments 不能与通道范围参数同时使用"
+            );
+            let inputs = params
+                .and_then(|p| p.get("inputs"))
+                .and_then(Value::as_u64)
+                .unwrap_or(16);
+            let outputs = params
+                .and_then(|p| p.get("outputs"))
+                .and_then(Value::as_u64)
+                .unwrap_or(16);
+            let total = inputs.max(outputs);
+            let mut covered = HashSet::new();
+            let mut segment_sheets = HashSet::new();
+            ensure!(
+                device.segments[0].sheet == device.sheet,
+                "首个分段图页应与设备图页一致"
+            );
+            for segment in &device.segments {
+                ensure!(
+                    sheets.contains(&segment.sheet) && segment_sheets.insert(&segment.sheet),
+                    "分段图页不存在或重复"
+                );
+                ensure!(
+                    segment.start >= 1 && segment.start <= segment.end && segment.end <= total,
+                    "分段通道范围无效"
+                );
+                for channel in segment.start..=segment.end {
+                    ensure!(covered.insert(channel), "分段通道重复");
+                }
+            }
+            ensure!(covered.len() as u64 == total, "分段必须覆盖全部通道");
+        }
         template.apply_module_style(&device.module_style)?;
         ensure!(
             template.public["model_locked"] != true || device.note.is_empty(),
@@ -699,6 +756,19 @@ pub fn load(path: &Path) -> Result<Plan> {
             )?;
         }
     }
+    for (index, (device, _)) in plan.devices.iter().enumerate() {
+        if !device.segments.is_empty() {
+            ensure!(
+                !plan.grouped_devices.contains(&index)
+                    && !plan.lead_groups.contains_key(&device.id)
+                    && !plan
+                        .inline
+                        .keys()
+                        .any(|key| key.starts_with(&format!("{}.", device.id))),
+                "分段模块暂不支持组合元件或引线组"
+            );
+        }
+    }
     Ok(plan)
 }
 
@@ -875,4 +945,52 @@ fn load_lead_groups(
         );
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod segment_tests {
+    use super::*;
+
+    #[test]
+    fn relay_segments_render_and_reject_overlaps_and_gaps() -> Result<()> {
+        let example = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../projects/中盛继电器64路/project-64.json");
+        let mut value: Value = serde_json::from_slice(&fs::read(example)?)?;
+        let temp = tempfile::tempdir()?;
+        let path = temp.path().join("project.json");
+        let save = |value: &Value| -> Result<()> {
+            fs::write(&path, serde_json::to_vec(value)?)?;
+            Ok(())
+        };
+        save(&value)?;
+        let plan = load(&path)?;
+        let pages = crate::drawing::compose(&plan)?;
+        assert_eq!(pages.len(), 4);
+        let outputs = crate::drawing::write_svg(&pages, &temp.path().join("output.svg"), &path)?;
+        for (index, output) in outputs.iter().enumerate() {
+            let svg = fs::read_to_string(output)?;
+            let root = xmltree::Element::parse(svg.as_bytes())?;
+            let desc = root
+                .get_child("desc")
+                .context("图纸缺少描述")?
+                .get_text()
+                .context("图纸描述为空")?;
+            for pin in ["A/H", "B/L", "DC+", "DC-"] {
+                assert_eq!(
+                    desc.lines().any(|line| line == pin),
+                    index == 0,
+                    "{pin} 页 {}",
+                    index + 1
+                );
+            }
+        }
+        assert_eq!(plan.nets.len(), 64);
+        value["instances"][0]["segments"][1]["start"] = json!(16);
+        save(&value)?;
+        assert!(load(&path).is_err());
+        value["instances"][0]["segments"][1]["start"] = json!(18);
+        save(&value)?;
+        assert!(load(&path).is_err());
+        Ok(())
+    }
 }

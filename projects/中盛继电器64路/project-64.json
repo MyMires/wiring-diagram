@@ -1,0 +1,509 @@
+{
+  "version": 2,
+  "title": "中盛继电器 64 路端子配置示例",
+  "source": "按通道编号示意，接线前核对实际设备",
+  "sheets": [
+    {
+      "id": "P01",
+      "title": "继电器输出 1–16"
+    },
+    {
+      "id": "P02",
+      "title": "继电器输出 17–32"
+    },
+    {
+      "id": "P03",
+      "title": "继电器输出 33–48"
+    },
+    {
+      "id": "P04",
+      "title": "继电器输出 49–64"
+    }
+  ],
+  "instances": [
+    {
+      "id": "relay",
+      "template": "中盛继电器模块@1",
+      "reference": "K1",
+      "sheet": "P01",
+      "station": "01",
+      "parameters": {
+        "inputs": 0,
+        "outputs": 64,
+        "has_nc": false
+      },
+      "segments": [
+        {
+          "sheet": "P01",
+          "start": 1,
+          "end": 16
+        },
+        {
+          "sheet": "P02",
+          "start": 17,
+          "end": 32
+        },
+        {
+          "sheet": "P03",
+          "start": 33,
+          "end": 48
+        },
+        {
+          "sheet": "P04",
+          "start": 49,
+          "end": 64
+        }
+      ]
+    }
+  ],
+  "nets": [
+    {
+      "name": "输出1",
+      "external": true,
+      "members": [
+        "relay.NO1"
+      ]
+    },
+    {
+      "name": "输出2",
+      "external": true,
+      "members": [
+        "relay.NO2"
+      ]
+    },
+    {
+      "name": "输出3",
+      "external": true,
+      "members": [
+        "relay.NO3"
+      ]
+    },
+    {
+      "name": "输出4",
+      "external": true,
+      "members": [
+        "relay.NO4"
+      ]
+    },
+    {
+      "name": "输出5",
+      "external": true,
+      "members": [
+        "relay.NO5"
+      ]
+    },
+    {
+      "name": "输出6",
+      "external": true,
+      "members": [
+        "relay.NO6"
+      ]
+    },
+    {
+      "name": "输出7",
+      "external": true,
+      "members": [
+        "relay.NO7"
+      ]
+    },
+    {
+      "name": "输出8",
+      "external": true,
+      "members": [
+        "relay.NO8"
+      ]
+    },
+    {
+      "name": "输出9",
+      "external": true,
+      "members": [
+        "relay.NO9"
+      ]
+    },
+    {
+      "name": "输出10",
+      "external": true,
+      "members": [
+        "relay.NO10"
+      ]
+    },
+    {
+      "name": "输出11",
+      "external": true,
+      "members": [
+        "relay.NO11"
+      ]
+    },
+    {
+      "name": "输出12",
+      "external": true,
+      "members": [
+        "relay.NO12"
+      ]
+    },
+    {
+      "name": "输出13",
+      "external": true,
+      "members": [
+        "relay.NO13"
+      ]
+    },
+    {
+      "name": "输出14",
+      "external": true,
+      "members": [
+        "relay.NO14"
+      ]
+    },
+    {
+      "name": "输出15",
+      "external": true,
+      "members": [
+        "relay.NO15"
+      ]
+    },
+    {
+      "name": "输出16",
+      "external": true,
+      "members": [
+        "relay.NO16"
+      ]
+    },
+    {
+      "name": "输出17",
+      "external": true,
+      "members": [
+        "relay.NO17"
+      ]
+    },
+    {
+      "name": "输出18",
+      "external": true,
+      "members": [
+        "relay.NO18"
+      ]
+    },
+    {
+      "name": "输出19",
+      "external": true,
+      "members": [
+        "relay.NO19"
+      ]
+    },
+    {
+      "name": "输出20",
+      "external": true,
+      "members": [
+        "relay.NO20"
+      ]
+    },
+    {
+      "name": "输出21",
+      "external": true,
+      "members": [
+        "relay.NO21"
+      ]
+    },
+    {
+      "name": "输出22",
+      "external": true,
+      "members": [
+        "relay.NO22"
+      ]
+    },
+    {
+      "name": "输出23",
+      "external": true,
+      "members": [
+        "relay.NO23"
+      ]
+    },
+    {
+      "name": "输出24",
+      "external": true,
+      "members": [
+        "relay.NO24"
+      ]
+    },
+    {
+      "name": "输出25",
+      "external": true,
+      "members": [
+        "relay.NO25"
+      ]
+    },
+    {
+      "name": "输出26",
+      "external": true,
+      "members": [
+        "relay.NO26"
+      ]
+    },
+    {
+      "name": "输出27",
+      "external": true,
+      "members": [
+        "relay.NO27"
+      ]
+    },
+    {
+      "name": "输出28",
+      "external": true,
+      "members": [
+        "relay.NO28"
+      ]
+    },
+    {
+      "name": "输出29",
+      "external": true,
+      "members": [
+        "relay.NO29"
+      ]
+    },
+    {
+      "name": "输出30",
+      "external": true,
+      "members": [
+        "relay.NO30"
+      ]
+    },
+    {
+      "name": "输出31",
+      "external": true,
+      "members": [
+        "relay.NO31"
+      ]
+    },
+    {
+      "name": "输出32",
+      "external": true,
+      "members": [
+        "relay.NO32"
+      ]
+    },
+    {
+      "name": "输出33",
+      "external": true,
+      "members": [
+        "relay.NO33"
+      ]
+    },
+    {
+      "name": "输出34",
+      "external": true,
+      "members": [
+        "relay.NO34"
+      ]
+    },
+    {
+      "name": "输出35",
+      "external": true,
+      "members": [
+        "relay.NO35"
+      ]
+    },
+    {
+      "name": "输出36",
+      "external": true,
+      "members": [
+        "relay.NO36"
+      ]
+    },
+    {
+      "name": "输出37",
+      "external": true,
+      "members": [
+        "relay.NO37"
+      ]
+    },
+    {
+      "name": "输出38",
+      "external": true,
+      "members": [
+        "relay.NO38"
+      ]
+    },
+    {
+      "name": "输出39",
+      "external": true,
+      "members": [
+        "relay.NO39"
+      ]
+    },
+    {
+      "name": "输出40",
+      "external": true,
+      "members": [
+        "relay.NO40"
+      ]
+    },
+    {
+      "name": "输出41",
+      "external": true,
+      "members": [
+        "relay.NO41"
+      ]
+    },
+    {
+      "name": "输出42",
+      "external": true,
+      "members": [
+        "relay.NO42"
+      ]
+    },
+    {
+      "name": "输出43",
+      "external": true,
+      "members": [
+        "relay.NO43"
+      ]
+    },
+    {
+      "name": "输出44",
+      "external": true,
+      "members": [
+        "relay.NO44"
+      ]
+    },
+    {
+      "name": "输出45",
+      "external": true,
+      "members": [
+        "relay.NO45"
+      ]
+    },
+    {
+      "name": "输出46",
+      "external": true,
+      "members": [
+        "relay.NO46"
+      ]
+    },
+    {
+      "name": "输出47",
+      "external": true,
+      "members": [
+        "relay.NO47"
+      ]
+    },
+    {
+      "name": "输出48",
+      "external": true,
+      "members": [
+        "relay.NO48"
+      ]
+    },
+    {
+      "name": "输出49",
+      "external": true,
+      "members": [
+        "relay.NO49"
+      ]
+    },
+    {
+      "name": "输出50",
+      "external": true,
+      "members": [
+        "relay.NO50"
+      ]
+    },
+    {
+      "name": "输出51",
+      "external": true,
+      "members": [
+        "relay.NO51"
+      ]
+    },
+    {
+      "name": "输出52",
+      "external": true,
+      "members": [
+        "relay.NO52"
+      ]
+    },
+    {
+      "name": "输出53",
+      "external": true,
+      "members": [
+        "relay.NO53"
+      ]
+    },
+    {
+      "name": "输出54",
+      "external": true,
+      "members": [
+        "relay.NO54"
+      ]
+    },
+    {
+      "name": "输出55",
+      "external": true,
+      "members": [
+        "relay.NO55"
+      ]
+    },
+    {
+      "name": "输出56",
+      "external": true,
+      "members": [
+        "relay.NO56"
+      ]
+    },
+    {
+      "name": "输出57",
+      "external": true,
+      "members": [
+        "relay.NO57"
+      ]
+    },
+    {
+      "name": "输出58",
+      "external": true,
+      "members": [
+        "relay.NO58"
+      ]
+    },
+    {
+      "name": "输出59",
+      "external": true,
+      "members": [
+        "relay.NO59"
+      ]
+    },
+    {
+      "name": "输出60",
+      "external": true,
+      "members": [
+        "relay.NO60"
+      ]
+    },
+    {
+      "name": "输出61",
+      "external": true,
+      "members": [
+        "relay.NO61"
+      ]
+    },
+    {
+      "name": "输出62",
+      "external": true,
+      "members": [
+        "relay.NO62"
+      ]
+    },
+    {
+      "name": "输出63",
+      "external": true,
+      "members": [
+        "relay.NO63"
+      ]
+    },
+    {
+      "name": "输出64",
+      "external": true,
+      "members": [
+        "relay.NO64"
+      ]
+    }
+  ]
+}

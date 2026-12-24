@@ -4,7 +4,7 @@
 
 ## 使用方法
 
-`inputs` 和 `outputs` 均支持 0–16，默认各 16，至少有一项大于 0。减少通道数会移除超出配置的编号端子。`inputs: 0` 时省去全部 `Xn` 和输入公共端 `COM`。`outputs: 0` 时省去全部输出触点。`station` 用文本填写以保留前导零。新工程使用 `DC+` 和 `DC-`，旧工程的 `V+` 和 `V-` 仍可解析。旧模板 ID `中盛16入16出继电器模块` 和 `zhongsheng-relay-16in16out` 也可解析。
+`inputs` 和 `outputs` 均支持 0–64，默认各 16，至少有一项大于 0。`has_nc` 默认为 `true`；设为 `false` 时输出仅包含 COM 和 NO。超过 16 路的端子按现有编号规则扩展。大通道数模块可用 `segments` 按工程指定的通道范围拆到不同图页，范围必须不重叠且覆盖所有已配置的通道；供电、通信和输入公共端 COM 仅在首个分段显示，网络仍归属于同一模块。分段模块暂不支持组合元件、引线组和自定义 layout。减少通道数会移除超出配置的编号端子。`inputs: 0` 时省去全部 `Xn` 和输入公共端 `COM`。`outputs: 0` 时省去全部输出触点。`station` 用文本填写以保留前导零。新工程使用 `DC+` 和 `DC-`，旧工程的 `V+` 和 `V-` 仍可解析。旧模板 ID `中盛16入16出继电器模块` 和 `zhongsheng-relay-16in16out` 也可解析。
 
 ```json
 {"id":"relay","reference":"K1","template":"中盛继电器模块@1","sheet":"P01","station":"01","parameters":{"inputs":8,"outputs":8}}
@@ -29,3 +29,9 @@ python wiring.py part 中盛继电器模块@1 --parameters '{"inputs":8,"outputs
 [端子定义](part.json) · [默认符号](symbol.svg) · [通道配置](channel-layout.json)
 
 [六种配置示例](../../../projects/zhongsheng-voltage/project-relay-variants.json) · [纯输入与纯输出 SVG](../../../projects/zhongsheng-voltage/wiring-relay-variants-p01.svg) · [混合配置 SVG](../../../projects/zhongsheng-voltage/wiring-relay-variants-p02.svg)
+
+## 分页显示
+
+在一个实例设置 `segments`，每项指定 `sheet`、`start`、`end`，首项的图页需与实例 `sheet` 一致。端子网络仍使用同一个实例 ID，例如 `relay.NO64`。
+
+[64 路工程](../../../projects/中盛继电器64路/project-64.json) · [第 1 页](../../../projects/中盛继电器64路/wiring-64-p01.svg) · [第 2 页](../../../projects/中盛继电器64路/wiring-64-p02.svg) · [第 3 页](../../../projects/中盛继电器64路/wiring-64-p03.svg) · [第 4 页](../../../projects/中盛继电器64路/wiring-64-p04.svg)

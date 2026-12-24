@@ -1,0 +1,67 @@
+{
+  "version": 2,
+  "title": "USB HUB 接口示例",
+  "source": "示意工程，实际接口及电源以设备资料为准",
+  "sheets": [
+    {
+      "id": "P01",
+      "title": "4 口 USB HUB"
+    }
+  ],
+  "instances": [
+    {
+      "id": "hub",
+      "template": "USB-HUB@1",
+      "reference": "K1",
+      "sheet": "P01",
+      "parameters": {
+        "ports": 4,
+        "power": "有源"
+      }
+    }
+  ],
+  "nets": [
+    {
+      "name": "上位机 USB",
+      "external": true,
+      "members": [
+        "hub.UP"
+      ]
+    },
+    {
+      "name": "外接电源",
+      "external": true,
+      "members": [
+        "hub.PWR"
+      ]
+    },
+    {
+      "name": "USB 设备 1",
+      "external": true,
+      "members": [
+        "hub.USB1"
+      ]
+    },
+    {
+      "name": "USB 设备 2",
+      "external": true,
+      "members": [
+        "hub.USB2"
+      ]
+    },
+    {
+      "name": "USB 设备 3",
+      "external": true,
+      "members": [
+        "hub.USB3"
+      ]
+    },
+    {
+      "name": "USB 设备 4",
+      "external": true,
+      "members": [
+        "hub.USB4"
+      ]
+    }
+  ]
+}
