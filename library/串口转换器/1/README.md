@@ -22,7 +22,7 @@
 
 ## 工程示例
 
-示例按 IEC 81346-2 的有线信号转换类别使用 `TFC` 位号。已有工程采用其设备位号规则。
+示例按 IEC 81346-2 的有线信号转换类别使用 `TFC` 位号。`part` 返回推荐前缀 `TFC`。已有工程采用其设备位号规则。
 
 ```json
 {"id":"converter","reference":"TFC1","template":"串口转换器@1","sheet":"P01","parameters":{"left":"USB","right":"TTL"}}

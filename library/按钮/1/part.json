@@ -2,6 +2,7 @@
   "id": "按钮",
   "version": 1,
   "name": "常开按钮",
+  "reference_prefix": "S",
   "model": "",
   "fields": {
     "name": "显示名称",

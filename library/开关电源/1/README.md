@@ -4,7 +4,7 @@
 
 ## 使用方法
 
-用 `name` 标注用途，用 `note` 标注输出规格。下例可在网络中引用 `supply.+V` 或 `supply.-V`。
+新实例用 `PS` 加序号，例如 `PS1`。用 `name` 标注用途，用 `note` 标注输出规格。下例可在网络中引用 `supply.+V` 或 `supply.-V`。
 
 ```json
 {"id":"supply","reference":"PS1","template":"开关电源@1","sheet":"P01","name":"UUT电源","note":"15 V / 1 A"}

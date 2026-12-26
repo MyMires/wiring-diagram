@@ -2,6 +2,7 @@
   "id": "行程开关",
   "version": 1,
   "name": "行程开关",
+  "reference_prefix": "LS",
   "model": "1只",
   "fields": {
     "name": "显示名称",

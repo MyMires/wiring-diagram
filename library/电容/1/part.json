@@ -2,6 +2,7 @@
   "id": "电容",
   "version": 1,
   "name": "电容",
+  "reference_prefix": "C",
   "model": "无极性",
   "fields": {
     "name": "显示名称",

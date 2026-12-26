@@ -2,6 +2,7 @@
   "id": "USB转TTL模块",
   "version": 1,
   "name": "USB转TTL模块",
+  "reference_prefix": "USB",
   "model": "5针 TTL",
   "fields": {
     "name": "显示名称",

@@ -2,6 +2,7 @@
   "id": "串口转接器-RS485转RS232",
   "version": 1,
   "name": "串口转接器",
+  "reference_prefix": "T",
   "model": "RS485 / RS232",
   "fields": {
     "name": "显示名称",

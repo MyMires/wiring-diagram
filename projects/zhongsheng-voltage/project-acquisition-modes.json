@@ -1,0 +1,56 @@
+{
+  "version": 2,
+  "title": "中盛整合采集模块 · 模板第 2 版",
+  "sheets": [{"id": "P01", "title": "双端与公共端端子对照"}],
+  "instances": [
+    {
+      "id": "voltage-pair", "reference": "VM1", "name": "电压采集",
+      "template": "中盛电压采集模块@2", "sheet": "P01", "note": "双端 · 从 1 起",
+      "parameters": {"mode": "voltage", "wiring": "differential", "channels": 3, "first_channel": 1},
+      "module_scale": 1.1, "layout": {"width": 150}
+    },
+    {
+      "id": "current-pair", "reference": "IM1", "name": "电流采集",
+      "template": "中盛电压采集模块@2", "sheet": "P01", "note": "双端 · 从 1 起",
+      "parameters": {"mode": "current", "wiring": "differential", "channels": 3, "first_channel": 1},
+      "module_scale": 1.1, "layout": {"width": 150}
+    },
+    {
+      "id": "resistance-pair", "reference": "RM1", "name": "电阻采集",
+      "template": "中盛电压采集模块@2", "sheet": "P01", "note": "双端 · 从 1 起",
+      "parameters": {"mode": "resistance", "wiring": "differential", "channels": 3, "first_channel": 1},
+      "module_scale": 1.1, "layout": {"width": 150}
+    },
+    {
+      "id": "mixed-pair", "reference": "VIM1", "name": "电压电流采集",
+      "template": "中盛电压采集模块@2", "sheet": "P01", "note": "双端 · 从 1 起",
+      "parameters": {"mode": "voltage_current", "wiring": "differential", "channels": 3, "first_channel": 1},
+      "module_scale": 1.1, "layout": {"width": 150}
+    },
+    {
+      "id": "voltage-common", "reference": "VM2", "name": "电压采集",
+      "template": "中盛电压采集模块@2", "sheet": "P01", "note": "公共端 · 从 0 起",
+      "parameters": {"mode": "voltage", "wiring": "common", "channels": 3, "first_channel": 0},
+      "module_scale": 1.1, "layout": {"width": 150}
+    },
+    {
+      "id": "current-common", "reference": "IM2", "name": "电流采集",
+      "template": "中盛电压采集模块@2", "sheet": "P01", "note": "公共端 · 从 0 起",
+      "parameters": {"mode": "current", "wiring": "common", "channels": 3, "first_channel": 0},
+      "module_scale": 1.1, "layout": {"width": 150}
+    },
+    {
+      "id": "resistance-common", "reference": "RM2", "name": "电阻采集",
+      "template": "中盛电压采集模块@2", "sheet": "P01", "note": "公共端 · 从 0 起",
+      "parameters": {"mode": "resistance", "wiring": "common", "channels": 3, "first_channel": 0},
+      "module_scale": 1.1, "layout": {"width": 150}
+    },
+    {
+      "id": "mixed-common", "reference": "VIM2", "name": "电压电流采集",
+      "template": "中盛电压采集模块@2", "sheet": "P01", "note": "公共端 · 从 0 起",
+      "parameters": {"mode": "voltage_current", "wiring": "common", "channels": 3, "first_channel": 0},
+      "module_scale": 1.1, "layout": {"width": 150}
+    }
+  ],
+  "nets": []
+}

@@ -12,7 +12,7 @@
     {
       "id": "hub",
       "template": "USB-HUB@1",
-      "reference": "K1",
+      "reference": "HUB1",
       "sheet": "P01",
       "parameters": {
         "ports": 4,

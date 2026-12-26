@@ -647,6 +647,7 @@ fn component_caption(
 }
 
 struct Block<'a> {
+    device: &'a Device,
     template: &'a Template,
     heading: Caption,
     note: Caption,
@@ -665,6 +666,14 @@ struct Block<'a> {
 
 impl<'a> Block<'a> {
     fn new(device: &'a Device, template: &'a Template, plan: &'a Plan) -> Result<Self> {
+        if let Some(scale) = device.module_scale {
+            let (w, h) = template.size;
+            ensure!(
+                w.min(h) * scale >= PAGE.0 * f32::EPSILON,
+                "{} 的 module_scale 太小，模块尺寸低于图纸坐标精度",
+                device.reference
+            );
+        }
         let (name, model) = captions(device, template)?;
         let [reference_angle, name_angle, note_angle] = device.text_angles(0);
         let compact_caption = template.component_anchors().is_some();
@@ -774,7 +783,9 @@ impl<'a> Block<'a> {
                 && !group.is_empty()
                 && group.iter().all(|lead| lead.component.is_none())
             {
-                let minimum = if matches!(template.asset, Asset::Photograph(_)) {
+                let minimum = if let Some(scale) = device.module_scale {
+                    scale
+                } else if matches!(template.asset, Asset::Photograph(_)) {
                     0.55
                 } else {
                     template.public["min_scale"]
@@ -844,6 +855,7 @@ impl<'a> Block<'a> {
                 },
         );
         Ok(Self {
+            device,
             template,
             heading,
             note,
@@ -943,7 +955,10 @@ impl<'a> Block<'a> {
     }
 
     fn scale(&self, factor: f32) -> Result<f32> {
-        let mut scale = if matches!(self.template.asset, Asset::Photograph(_)) {
+        if let Some(scale) = self.device.module_scale {
+            return Ok(scale);
+        }
+        let scale = if matches!(self.template.asset, Asset::Photograph(_)) {
             (0.75 * factor).max(0.55)
         } else {
             let min = self.template.public["min_scale"]
@@ -958,10 +973,14 @@ impl<'a> Block<'a> {
             };
             (nominal * factor).max(min)
         };
-        for group in self.group_sides.iter().flatten() {
-            scale = scale.max(group.minimum_scale()?);
-        }
-        Ok(scale)
+        Ok(scale.max(self.minimum_lead_scale()?))
+    }
+
+    fn minimum_lead_scale(&self) -> Result<f32> {
+        self.group_sides
+            .iter()
+            .flatten()
+            .try_fold(0.0_f32, |scale, group| Ok(scale.max(group.minimum_scale()?)))
     }
 }
 
@@ -980,10 +999,13 @@ fn reflow_template(device: &Device, template: &Template, plan: &Plan) -> Result<
         return Ok(None);
     }
     let block = Block::new(device, template, plan)?;
-    let minimum = template.public["min_scale"]
-        .as_f64()
-        .context("模板缺少 min_scale")? as f32;
-    if block.scale(0.0)? <= minimum {
+    let minimum = match device.module_scale {
+        Some(scale) => scale,
+        None => template.public["min_scale"]
+            .as_f64()
+            .context("模板缺少 min_scale")? as f32,
+    };
+    if block.minimum_lead_scale()? <= minimum {
         return Ok(None);
     }
     let clearances: Vec<_> = block
@@ -1126,6 +1148,15 @@ fn layout(
     (page_width, page_height): Point,
     sheet: &str,
 ) -> Result<Vec<(Point, f32)>> {
+    for block in blocks {
+        if let Some(scale) = block.device.module_scale {
+            ensure!(
+                block.minimum_lead_scale()? <= scale,
+                "图页 {sheet} 的 {} 按 module_scale={scale} 绘制时引线净空不足",
+                block.device.reference
+            );
+        }
+    }
     for factor in [1.0, 0.9, 0.8, 0.7, 0.0] {
         let scales = blocks
             .iter()
@@ -1161,7 +1192,12 @@ fn layout(
             .zip(scales)
             .collect());
     }
-    bail!("图页 {sheet} 的模块及网络标签空间不足，请将部分模块移至其他图页")
+    let remedy = if blocks.iter().any(|block| block.device.module_scale.is_some()) {
+        "请调整 module_scale 或将部分模块移至其他图页"
+    } else {
+        "请将部分模块移至其他图页"
+    };
+    bail!("图页 {sheet} 的模块及网络标签空间不足，{remedy}")
 }
 
 fn draw_inline(
@@ -1627,7 +1663,9 @@ pub fn compose(plan: &Plan) -> Result<Vec<Page>> {
                 let params = part.parameters.get_or_insert_with(|| serde_json::json!({})).as_object_mut().context("模块参数应为对象")?;
                 params.insert("channel_start".into(), serde_json::json!(segment.start));
                 params.insert("channel_end".into(), serde_json::json!(segment.end));
-                params.insert("show_interfaces".into(), serde_json::json!(segment.sheet == device.segments[0].sheet));
+                let show_interfaces = segment.sheet == device.segments[0].sheet
+                    && params.get("show_interfaces").and_then(serde_json::Value::as_bool).unwrap_or(true);
+                params.insert("show_interfaces".into(), serde_json::json!(show_interfaces));
                 let mut symbol = crate::library::load_with_layout(&part.template, part.view.as_deref(), part.parameters.as_ref(), &plan.internal, part.layout.as_ref(), &[])?;
                 symbol.apply_module_style(&part.module_style)?;
                 devices.push((part, symbol));
@@ -2000,6 +2038,35 @@ mod tests {
             plan.nets["M1-A1+"],
             serde_json::json!(["M1.A1+", "R1.2", "C1.1"])
         );
+        Ok(())
+    }
+
+    #[test]
+    fn fixed_module_scale_survives_pin_reflow_and_page_layout() -> Result<()> {
+        let sample = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../projects/zhongsheng-voltage/project-feedback-filter.json");
+        let mut project: serde_json::Value = serde_json::from_slice(&std::fs::read(sample)?)?;
+        project["instances"][0]["module_scale"] = serde_json::json!(0.6);
+        let temporary = tempfile::tempdir()?;
+        let path = temporary.path().join("project.json");
+        std::fs::write(&path, serde_json::to_vec(&project)?)?;
+        let plan = crate::project::load(&path)?;
+        let (device, original) = &plan.devices[0];
+        let adjusted = drawing_template(device, original, &plan)?.context("缺少重排后的符号")?;
+        assert!(adjusted.size.1 > original.size.1);
+        let pages = compose(&plan)?;
+        assert!(pages[0].svg.contains("scale(0.6 0.6)"));
+        assert!(!pages[0].svg.contains("<polyline"));
+
+        for (scale, message) in [(8.0, "图页 P01"), (1e-8, "图纸坐标精度")] {
+            project["instances"][0]["module_scale"] = serde_json::json!(scale);
+            std::fs::write(&path, serde_json::to_vec(&project)?)?;
+            let error = compose(&crate::project::load(&path)?)
+                .err()
+                .context("无法绘制的固定比例应拒绝排版")?;
+            assert!(error.to_string().contains(message));
+            assert!(error.to_string().contains("module_scale"));
+        }
         Ok(())
     }
 

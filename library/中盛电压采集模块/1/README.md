@@ -32,4 +32,4 @@ python wiring.py part 中盛电压采集模块@1 --parameters '{"channels":4}'
 
 [端子定义](part.json) · [默认符号](symbol.svg) · [通道配置](channel-layout.json)
 
-需要同时显示通道数、量程和站号，或使用电压、电流和混合端子组时，可查阅[第 2 版](../2/README.md)。
+电压、电流、电阻和混合采集的端子配置，以及公共端接法与起始通道序号，见[第 2 版](../2/README.md) · [新版 SVG 端子对照](../../../projects/zhongsheng-voltage/wiring-acquisition-modes.svg)。

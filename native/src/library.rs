@@ -484,6 +484,7 @@ pub fn load_with_layout(
         .unwrap_or_default();
     let mut counts = HashMap::new();
     let mut variant = false;
+    let mut reference_prefix = None;
     let specs = public["parameters"].as_object();
     if let Some(parameters) = parameters.filter(|value| !value.is_null()) {
         let parameters = parameters.as_object().context("模板参数应为 JSON 对象")?;
@@ -509,6 +510,12 @@ pub fn load_with_layout(
                 "{identity} 的 {name} 应为以下选项之一：{}",
                 spec["choices"]
             );
+            if let Some(prefix) = value
+                .as_str()
+                .and_then(|value| spec["reference_prefixes"].get(value))
+            {
+                reference_prefix = Some(prefix.clone());
+            }
         } else if spec["type"] == "boolean" {
             ensure!(
                 default.is_boolean() && value.is_boolean(),
@@ -530,15 +537,20 @@ pub fn load_with_layout(
     }
 
     if model == "中盛继电器模块" {
+        let total = count(&counts, "inputs")?.max(count(&counts, "outputs")?);
+        ensure!(total > 0, "至少配置一个输入或输出通道");
+        let start = count(&counts, "channel_start")?;
+        // An omitted end follows the instance's channel count instead of the schema's family maximum.
+        let end = parameters
+            .and_then(|params| params.get("channel_end"))
+            .and_then(Value::as_i64)
+            .unwrap_or(total);
         ensure!(
-            count(&counts, "channel_start")? <= count(&counts, "channel_end")?,
-            "显示起始通道不能大于结束通道"
+            start <= total && end <= total,
+            "显示通道范围应在 1–{total} 内"
         );
-    }
-    if model == "中盛继电器模块"
-        && (count(&counts, "inputs")? > 16 || count(&counts, "outputs")? > 16)
-    {
-        for n in 17..=64 {
+        ensure!(start <= end, "显示起始通道不能大于结束通道");
+        for n in 17..=total {
             for prefix in ["X", "NO", "COM", "NC"] {
                 let pin = format!("{prefix}{n}");
                 ports.insert(pin.clone(), json!({"id": pin, "name": pin}));
@@ -554,6 +566,9 @@ pub fn load_with_layout(
     } else {
         None
     };
+    if let Some(prefix) = reference_prefix {
+        public["reference_prefix"] = prefix;
+    }
     if let Some(names) = layout
         .as_ref()
         .and_then(|layout| layout.get("distinct_parameters"))
@@ -679,7 +694,7 @@ pub fn load_with_layout(
         }
         public["model"] = json!(layout_model(active_layout, &counts)?);
         if generated {
-            channel_symbol(active_layout, &counts, sizing, clearances)?
+            channel_symbol(active_layout, &counts, &mut ports, sizing, clearances)?
         } else {
             configure(
                 Element::parse(file(active_symbol)?)?,
@@ -1013,7 +1028,7 @@ fn configure(
         })?;
         ensure!(labels.is_empty(), "模块图形缺少参数文字位置");
     } else if layout.get("symbol").is_none() {
-        root = channel_symbol(layout, counts, None, &[])?;
+        root = channel_symbol(layout, counts, ports, None, &[])?;
     }
     Ok(root)
 }
@@ -1123,6 +1138,7 @@ fn repeat_relay(
 fn channel_symbol(
     layout: &Value,
     counts: &HashMap<String, Value>,
+    ports: &mut HashMap<String, Value>,
     sizing: Option<&SymbolLayout>,
     clearances: &[PinClearance<'_>],
 ) -> Result<Element> {
@@ -1150,6 +1166,7 @@ fn channel_symbol(
             {
                 continue;
             }
+            let number_from = section["number_from"].as_str();
             let mut labels = Vec::new();
             for pin in array(section, "pins")? {
                 let pin = pin.as_str().context("端子应为文本")?;
@@ -1173,10 +1190,15 @@ fn channel_symbol(
                         .unwrap_or(count),
                 );
                 let half = start + (end - start + 2).max(0) / 2 - 1;
-                let numbers: Vec<_> = match section["half"].as_str() {
-                    Some("upper") if end >= start => ((half + 1)..=end).collect(),
-                    Some("lower") if end >= start => (start..=half).rev().collect(),
-                    Some("upper" | "lower") => Vec::new(),
+                let numbers: Vec<_> = match (number_from, section["half"].as_str()) {
+                    (Some(name), _) => {
+                        let first = self::count(counts, name)?;
+                        let next = first.checked_add(count).context("通道编号超出范围")?;
+                        (first..next).collect()
+                    }
+                    (_, Some("upper")) if end >= start => ((half + 1)..=end).collect(),
+                    (_, Some("lower")) if end >= start => (start..=half).rev().collect(),
+                    (_, Some("upper" | "lower")) => Vec::new(),
                     _ => array(section, "numbers")?
                         .iter()
                         .filter_map(Value::as_i64)
@@ -1219,6 +1241,11 @@ fn channel_symbol(
                     dividers.push((left, y - pitch / 2.0, false));
                 }
                 for pin in group {
+                    if number_from.is_some() {
+                        ports
+                            .entry(pin.clone())
+                            .or_insert_with(|| json!({"id": pin, "name": pin}));
+                    }
                     pins.push((left, y, pin));
                     y += pitch;
                 }
@@ -1321,6 +1348,50 @@ mod tests {
     use super::*;
 
     #[test]
+    fn reference_prefixes_are_unique_across_template_families() -> Result<()> {
+        let mut owners = HashMap::new();
+        let mut register = |family: &str, public: &Value| -> Result<()> {
+            let prefix = string(public, "reference_prefix")?;
+            assert!(
+                !prefix.is_empty() && prefix.bytes().all(|letter| letter.is_ascii_uppercase()),
+                "{family} has an invalid prefix {prefix}"
+            );
+            let owner = owners
+                .entry(prefix.to_owned())
+                .or_insert_with(|| family.to_owned());
+            assert_eq!(owner, family, "reference prefix {prefix}");
+            Ok(())
+        };
+        for identity in identities() {
+            let template = load(&identity, None, None, "#1C5C94")?;
+            let family = string(&template.public, "id")?;
+            register(family, &template.public)?;
+            for (name, spec) in template.public["parameters"]
+                .as_object()
+                .into_iter()
+                .flatten()
+            {
+                let Some(prefixes) = spec["reference_prefixes"].as_object() else {
+                    continue;
+                };
+                for choice in array(spec, "choices")? {
+                    let expected = prefixes
+                        .get(choice.as_str().context("模板参数选项应为文本")?)
+                        .context("模板参数选项缺少位号前缀")?;
+                    let selected =
+                        load(&identity, None, Some(&json!({(name): choice})), "#1C5C94")?;
+                    assert_eq!(
+                        &selected.public["reference_prefix"], expected,
+                        "{identity} {choice}"
+                    );
+                    register(family, &selected.public)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
     fn mounted_resistor_preserves_body_and_exposes_terminal_leads() -> Result<()> {
         let template = load("电阻@1", None, None, "#1c5c94")?;
         let mounted = template.mounted_symbol(|_| true)?;
@@ -1405,6 +1476,59 @@ mod tests {
     }
 
     #[test]
+    fn acquisition_wiring_uses_the_configured_pin_ids_and_order() -> Result<()> {
+        for (mode, wiring, first, expected) in [
+            (
+                "resistance",
+                "differential",
+                1,
+                vec!["R1+", "R1-", "R2+", "R2-"],
+            ),
+            ("resistance", "common", 0, vec!["COM", "R0", "R1"]),
+            ("voltage", "common", 0, vec!["COM", "V0", "V1"]),
+            (
+                "current",
+                "differential",
+                0,
+                vec!["I0+", "I0-", "I1+", "I1-"],
+            ),
+            (
+                "voltage_current",
+                "common",
+                0,
+                vec!["COM", "V0", "I0", "V1", "I1"],
+            ),
+            (
+                "legacy",
+                "differential",
+                1,
+                vec!["A1+", "A1-", "A2+", "A2-"],
+            ),
+        ] {
+            let parameters = json!({
+                "mode": mode, "wiring": wiring, "first_channel": first, "channels": 2
+            });
+            let template = load("中盛电压采集模块@2", None, Some(&parameters), "#1C5C94")?;
+            let expected: Vec<_> = ["DC+", "DC-", "A/H", "B/L", "PE"]
+                .into_iter()
+                .chain(expected)
+                .collect();
+            let pins: Vec<_> = template
+                .anchors
+                .iter()
+                .map(|anchor| anchor.pin.as_str())
+                .collect();
+            assert_eq!(pins, expected, "{parameters}");
+            let ports: Vec<_> = expected
+                .into_iter()
+                .map(|pin| json!({"id": pin, "name": pin}))
+                .collect();
+            assert_eq!(template.public["ports"], json!(ports));
+        }
+        Ok(())
+    }
+
+    #[test]
     fn zhongsheng_relay_caption_matches_its_enabled_channels() -> Result<()> {
         let name = "中盛继电器模块@1";
         let color = "#1C5C94";
@@ -1477,15 +1601,29 @@ mod tests {
             .collect();
         assert!(pins.contains("NO17") && pins.contains("COM32"));
         assert!(!pins.contains("NO16") && !pins.contains("NO33"));
-        assert!(
-            load(
-                "中盛继电器模块@1",
-                None,
-                Some(&json!({"channel_start": 33, "channel_end": 32})),
-                "#1C5C94"
-            )
-            .is_err()
-        );
+        for parameters in [
+            json!({"inputs": 1, "outputs": 0, "channel_start": 2}),
+            json!({"inputs": 1, "outputs": 1, "channel_end": 2}),
+            json!({"inputs": 0, "outputs": 64, "channel_start": 33, "channel_end": 32}),
+        ] {
+            assert!(
+                load("中盛继电器模块@1", None, Some(&parameters), "#1C5C94").is_err(),
+                "{parameters}"
+            );
+        }
+        let through_end = load(
+            "中盛继电器模块@1",
+            None,
+            Some(&json!({"inputs": 1, "outputs": 4, "channel_start": 3})),
+            "#1C5C94",
+        )?;
+        let pins: HashSet<_> = through_end
+            .anchors
+            .iter()
+            .map(|anchor| anchor.pin.as_str())
+            .collect();
+        assert!(pins.contains("NO3") && pins.contains("NO4"));
+        assert!(!pins.contains("X1") && !pins.contains("NO2"));
         Ok(())
     }
 

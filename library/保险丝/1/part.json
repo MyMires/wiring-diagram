@@ -2,6 +2,7 @@
   "id": "保险丝",
   "version": 1,
   "name": "保险丝",
+  "reference_prefix": "F",
   "model": "",
   "fields": {
     "name": "显示名称",

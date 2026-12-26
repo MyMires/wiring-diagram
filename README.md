@@ -21,7 +21,7 @@ python wiring.py render projects/serial-converter/project.json projects/serial-c
 
 从发行页下载 `wiring.exe`，放到工程目录里即可运行，适用于 Windows 10 和 11 x64。原生版内置出图引擎、中文字体和构建时的器件库。工程 JSON 与它引用的实物照片随工程目录保存。[下载 wiring.exe](https://github.com/MyMires/wiring-diagram/releases/latest/download/wiring.exe)
 
-将包含 `串口转换器@1` 的 `wiring.exe` 放在仓库根目录并运行以下命令。可用 `part` 查看 EXE 内置的模板，按下方命令从当前源码构建。
+在仓库根目录运行以下命令。可用 `part` 查看 EXE 内置的模板及其版本，也可按下方命令从当前源码构建。
 
 ```powershell
 .\wiring.exe --version
@@ -41,7 +41,7 @@ CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUSTFLAGS="-C target-feature=+crt-static" \
 
 ## 工具版本
 
-当前源码版本为 `0.7.0`。支持项目级及实例级样式、自动拉开管脚间距并优先直出，以及串联和跨接元件的符号缩放。中盛电压采集模块第 2 版支持电压、电流和混合采集，可同时标注通道数、量程和站号。
+当前源码版本为 `0.8.0`。本版新增电阻采集、公共端接法和起始通道序号配置，支持给独立模块指定固定比例，并为器件库统一提供推荐位号前缀。
 
 工具版本采用 `主版本.次版本.修订号`。发布时同步更新 `wiring_version.py`、`native/Cargo.toml` 和锁文件。重新构建后，核对源码版和 Windows 版的 `--version`、EXE 文件属性及代表性工程出图。Git 标签 `v<版本号>` 指向已经验证的发布提交。[源码版本](wiring_version.py) · [原生构建配置](native/Cargo.toml)
 
@@ -53,7 +53,9 @@ CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUSTFLAGS="-C target-feature=+crt-static" \
 
 按钮、电阻、电容和二极管可在同一类模板中配置触点或符号类型。常开与常闭用 `contact` 选择，有无极性用 `polarized` 选择，功率电阻和 LED 用各自的 `kind` 选择。网表使用所选配置的端子。[按钮](library/按钮/1/README.md) · [电阻](library/电阻/1/README.md) · [电容](library/电容/1/README.md) · [二极管](library/二极管/1/README.md)
 
-中盛电压采集模块第 2 版沿用供电、通信和接地接口，支持三种采集端子组合，标题下方可同时显示通道数、量程和站号。[模板说明](library/中盛电压采集模块/2/README.md)
+中盛电压采集模块第 2 版支持电压、电流、电阻和电压电流混合采集。用 `wiring` 选择双端或公共端接法，用 `first_channel` 设置起始通道序号。标题下方可同时显示通道数、量程和站号。[模板说明](library/中盛电压采集模块/2/README.md) · [新版 SVG 端子对照](projects/zhongsheng-voltage/wiring-acquisition-modes.svg) · [预览工程](projects/zhongsheng-voltage/project-acquisition-modes.json)
+
+所有器件都可用 `part` 查询当前配置的推荐位号前缀 `reference_prefix`。新实例采用前缀加序号，完整位号填入 `reference`，同一工程跨页校验重复位号。[完整位号表](skills/test-wiring/references/projects.md#器件位号)
 
 ## 示例工程
 
@@ -63,11 +65,11 @@ CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUSTFLAGS="-C target-feature=+crt-static" \
 
 `part` 返回可编辑字段、端子和支持的图面。带实物照片的模板可用 `view: "photo"`，符号和照片共用端子 ID。器件库保留灯板、旧 USB 转 TTL 和四模块历史工程所用的原版模板，旧工程可用原 JSON 重新出图。[灯板单页 SVG](projects/lamp/wiring-one-page.svg) · [USB 转 TTL 旧图](projects/usb-ttl/wiring.svg) · [四模块旧图](projects/four-modules/wiring.svg)
 
-[`projects/zhongsheng-voltage`](projects/zhongsheng-voltage/) 是 16 入 16 出继电器板和 8 通道电压采集模块的单页接线。网络可使用中文原名。若参考图只给出本工程内的一个端子及外部网名，在该网络设置 `"external": true`，并保留本工程已知的端子。
+中盛综合示例由 16 入 16 出继电器板和 8 通道电压采集模块组成。继电器按 1–8 路、9–16 路分两页，使用模板原尺寸，45 个网络跨页沿用原网名。若参考图只给出本工程内的一个端子及外部网名，在该网络设置 `"external": true`，并保留本工程已知的端子。[工程](projects/zhongsheng-voltage/project.json) · [第 1 页](projects/zhongsheng-voltage/wiring-p01.svg) · [第 2 页](projects/zhongsheng-voltage/wiring-p02.svg) · [两页 PDF](projects/zhongsheng-voltage/wiring.pdf) · [历史单页 SVG](projects/zhongsheng-voltage/wiring.svg)
 
 - 中盛继电器的输入、输出通道数和图面小字共用一组参数。零通道对应的端子和字样会省略。[六种配置工程](projects/zhongsheng-voltage/project-relay-variants.json) · [纯输入与纯输出](projects/zhongsheng-voltage/wiring-relay-variants-p01.svg) · [混合配置](projects/zhongsheng-voltage/wiring-relay-variants-p02.svg)
 - 中盛继电器支持最多 64 路输入和输出，并通过 `segments` 将同一模块按指定范围拆到不同图页；`has_nc` 可控制常闭触点。[64 路示例](projects/中盛继电器64路/project-64.json) · [第一页](projects/中盛继电器64路/wiring-64-p01.svg) · [配置说明](library/中盛继电器模块/1/README.md)
-- 通用 USB HUB 支持 1～16 个下行接口，可选择有源或无源。[模板说明](library/USB-HUB/1/README.md) · [示例图](projects/USB集线器示例/wiring.svg)
+- 通用 USB HUB 支持 1～16 个下行接口，可选择有源或无源。示例使用位号 `HUB1`。[模板说明](library/USB-HUB/1/README.md) · [示例图](projects/USB集线器示例/wiring.svg)
 - 中盛参数化工程展示站号和通道数设置。[工程](projects/zhongsheng-voltage/project-channels.json) · [接线图](projects/zhongsheng-voltage/wiring-channels.svg) · [继电器用法](library/中盛继电器模块/1/README.md) · [采集模块用法](library/中盛电压采集模块/1/README.md)
 - 中盛继电器串联示例将 100 Ω 和 1 kΩ 电阻画在模块两侧的端子引线上。[工程](projects/zhongsheng-voltage/project-inline.json) · [接线图](projects/zhongsheng-voltage/wiring-inline.svg)
 - 多配件示例在同一页展示开关电源、中盛继电器、电压采集模块、串联电阻和独立电容。[工程](projects/zhongsheng-voltage/project-multi-part.json) · [接线图](projects/zhongsheng-voltage/wiring-multi-part.svg)
@@ -78,6 +80,8 @@ CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUSTFLAGS="-C target-feature=+crt-static" \
 - 串联和跨接元件可用 `component_scale` 设置符号比例。气阀控制示例对照默认 40% 与显式 60% 的电阻本体，外接导线保持等宽。[工程 JSON](projects/模块接元件/气阀检测串联/project-60.json) · [尺寸对照](projects/模块接元件/气阀检测串联/元件尺寸对照.svg) · [六种元件接线](projects/模块接元件/常用元件等宽接线/wiring.svg)
 
 可重排模块优先让引线从端子直出。出图器根据网名标签、串联元件和跨接元件的净空自动拉开管脚，无需为普通引线配置引线组。固定模板在原有间距足够时也可直出。[管脚间距与直出](skills/test-wiring/references/projects.md#调整符号尺寸和管脚间距)
+
+独立模块默认随页面自动缩放。在 v2 工程的实例上设置 `module_scale` 可固定模块比例，SVG 和 PDF 使用同一设置。[模块缩放配置](skills/test-wiring/references/projects.md#模块缩放)
 
 配置引线组时，串联元件和其他行的网名可以共用横向空间。跨接元件只为它跨过的引线预留空间。左右直出引线组的竖向跨接按文字和接点净空计算管脚跨度，符号沿接线方向适应可用高度。如果跨接规格能放入串联元件的列宽，出图器将文字排在上下元件之间，共用同一列并按实际文字高度留净空。较长的横排规格可分行并利用跨接符号一侧的空位。[跨接组排版](skills/test-wiring/references/projects.md#自动排版跨接组)
 

@@ -3,6 +3,7 @@
   "version": 1,
   "module_body": true,
   "name": "中盛继电器模块",
+  "reference_prefix": "RB",
   "model_locked": true,
   "fields": {
     "name": "显示名称",
@@ -15,7 +16,7 @@
     "has_nc": {"label": "包含常闭触点", "type": "boolean", "default": true},
     "channel_start": {"label": "显示起始通道", "min": 1, "max": 64, "default": 1},
     "channel_end": {"label": "显示结束通道", "min": 1, "max": 64, "default": 64},
-    "show_interfaces": {"label": "显示供电通信接口", "type": "boolean", "default": true}
+    "show_interfaces": {"label": "显示供电、通信和输入公共端", "type": "boolean", "default": true}
   },
   "ports": [
     {"id": "NO9", "name": "NO9"},

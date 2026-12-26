@@ -4,7 +4,7 @@
 
 ## 使用方法
 
-将实例放入工程的 `instances`。网络可引用 `adapter.TXD`、`adapter.RXD` 或 `adapter.USB` 等端点。
+新实例用 `USB` 加序号，例如 `USB1`。将实例放入工程的 `instances`，网络可引用 `adapter.TXD`、`adapter.RXD` 或 `adapter.USB` 等端点。
 
 ```json
 {"id":"adapter","reference":"USB1","template":"USB转TTL模块@1","sheet":"P01"}

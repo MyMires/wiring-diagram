@@ -3,6 +3,7 @@
   "version": 1,
   "module_body": true,
   "name": "中盛电压采集模块",
+  "reference_prefix": "VM",
   "model": "8通道",
   "fields": {
     "name": "显示名称",

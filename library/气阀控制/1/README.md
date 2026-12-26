@@ -4,6 +4,8 @@
 
 ## 使用方法
 
+组合线路用 `VALVE` 加序号，例如 `VALVE1`。
+
 四个参数分别设置内部开关显示位号，均接受 1–999 的整数，同一实例内位号须互异。`left_start`、`right_start`、`limit_switch`、`emergency_stop` 的默认值依次为 2、3、4、5。更改位号后仍按相同的外部端子 ID 引用。
 
 ```json

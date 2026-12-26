@@ -10,33 +10,72 @@
       {"pins": ["PE"]}
     ],
     "right": [
+      {"pins": ["COM"], "when": {"wiring": "common"}},
       {
         "parameter": "channels",
-        "numbers": [1, 2, 3, 4, 5, 6, 7, 8],
+        "number_from": "first_channel",
         "pins": ["A{n}+", "A{n}-"],
         "separate_channels": true,
-        "when": {"mode": "legacy"}
+        "when": {"mode": "legacy", "wiring": "differential"}
       },
       {
         "parameter": "channels",
-        "numbers": [1, 2, 3, 4, 5, 6, 7, 8],
+        "number_from": "first_channel",
         "pins": ["V{n}+", "V{n}-"],
         "separate_channels": true,
-        "when": {"mode": "voltage"}
+        "when": {"mode": "voltage", "wiring": "differential"}
       },
       {
         "parameter": "channels",
-        "numbers": [1, 2, 3, 4, 5, 6, 7, 8],
+        "number_from": "first_channel",
         "pins": ["I{n}+", "I{n}-"],
         "separate_channels": true,
-        "when": {"mode": "current"}
+        "when": {"mode": "current", "wiring": "differential"}
       },
       {
         "parameter": "channels",
-        "numbers": [1, 2, 3, 4, 5, 6, 7, 8],
+        "number_from": "first_channel",
         "pins": ["V{n}+", "V{n}-", "I{n}+", "I{n}-"],
         "separate_channels": true,
-        "when": {"mode": "voltage_current"}
+        "when": {"mode": "voltage_current", "wiring": "differential"}
+      },
+      {
+        "parameter": "channels",
+        "number_from": "first_channel",
+        "pins": ["R{n}+", "R{n}-"],
+        "separate_channels": true,
+        "when": {"mode": "resistance", "wiring": "differential"}
+      },
+      {
+        "parameter": "channels",
+        "number_from": "first_channel",
+        "pins": ["A{n}"],
+        "when": {"mode": "legacy", "wiring": "common"}
+      },
+      {
+        "parameter": "channels",
+        "number_from": "first_channel",
+        "pins": ["V{n}"],
+        "when": {"mode": "voltage", "wiring": "common"}
+      },
+      {
+        "parameter": "channels",
+        "number_from": "first_channel",
+        "pins": ["I{n}"],
+        "when": {"mode": "current", "wiring": "common"}
+      },
+      {
+        "parameter": "channels",
+        "number_from": "first_channel",
+        "pins": ["V{n}", "I{n}"],
+        "separate_channels": true,
+        "when": {"mode": "voltage_current", "wiring": "common"}
+      },
+      {
+        "parameter": "channels",
+        "number_from": "first_channel",
+        "pins": ["R{n}"],
+        "when": {"mode": "resistance", "wiring": "common"}
       }
     ]
   }

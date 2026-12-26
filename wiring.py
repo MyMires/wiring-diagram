@@ -58,8 +58,9 @@ FIELDS = ("name", "reference", "note")
 INSTANCE_FIELDS = {
     *FIELDS, "id", "sheet", "template", "view", "parameters", "layout", "rotation",
     "note_rotation", "reference_rotation", "name_rotation", "text_rotation", "station", "inline_at", "module_style",
-    "component_scale", "segments",
+    "component_scale", "module_scale", "segments",
 }
+PAGE_SIZE = (842, 595)
 MODULE_GAP = 12
 COMPONENT_SCALE = .4
 WIRE_WIDTH = 1.05
@@ -220,7 +221,7 @@ def matches_parameters(when, parameters):
                for name, value in when.items())
 
 
-def channel_symbol(layout, counts, sizing=None, clearances=()):
+def channel_symbol(layout, counts, ports, sizing=None, clearances=()):
     sizing = sizing or {}
     w = max(layout["width"], sizing.get("width", 0))
     pitch, first_y = layout["pitch"], layout["first_y"]
@@ -233,13 +234,17 @@ def channel_symbol(layout, counts, sizing=None, clearances=()):
                 continue
             if "when_nonzero" in section and not counts[section["when_nonzero"]]:
                 continue
+            number_from = section.get("number_from")
             groups = [section["pins"]]
             if "parameter" in section:
                 count = counts[section["parameter"]]
                 start = counts.get("channel_start", 1)
                 end = min(count, counts.get("channel_end", count))
                 half = start + (end - start + 2) // 2 - 1
-                if section.get("half") == "upper":
+                if number_from is not None:
+                    first = counts[number_from]
+                    numbers = range(first, first + count)
+                elif section.get("half") == "upper":
                     numbers = range(half + 1, end + 1)
                 elif section.get("half") == "lower":
                     numbers = range(half, start - 1, -1)
@@ -259,6 +264,9 @@ def channel_symbol(layout, counts, sizing=None, clearances=()):
                 if index and section.get("separate_channels"):
                     dividers.append((side, y - pitch / 2, False))
                 for pin in group:
+                    if number_from is not None:
+                        require(PORT_TOKEN.fullmatch(pin), f"无效的参数化端子 {pin}")
+                        ports.setdefault(pin, {"id": pin, "name": pin})
                     pins.append((side, pin, y))
                     y += pitch
             for pin in section.get("trailing", []):
@@ -462,6 +470,8 @@ def load_template(identity, view=None, parameters=None, *, internal_color=DEFAUL
             require(isinstance(choices, list)
                     and all(isinstance(item, str) and item in choices for item in (spec["default"], value)),
                     f"{identity} 的 {key} 应为以下选项之一：{choices}")
+            if (prefix := spec.get("reference_prefixes", {}).get(value)) is not None:
+                public["reference_prefix"] = prefix
         elif spec.get("type") == "boolean":
             require(type(spec["default"]) is bool and type(value) is bool,
                     f"{identity} 的 {key} 应为布尔值 true 或 false")
@@ -469,9 +479,14 @@ def load_template(identity, view=None, parameters=None, *, internal_color=DEFAUL
             require(type(spec["default"]) is int and type(value) is int and spec["min"] <= value <= spec["max"],
                     f"{identity} 的 {key} 应为 {spec['min']}–{spec['max']} 的整数")
     if model == "中盛继电器模块":
-        require(counts["channel_start"] <= counts["channel_end"], "显示起始通道不能大于结束通道")
-    if model == "中盛继电器模块" and (counts["inputs"] > 16 or counts["outputs"] > 16):
-        for n in range(17, 65):
+        total = max(counts["inputs"], counts["outputs"])
+        require(total > 0, "至少配置一个输入或输出通道")
+        start = counts["channel_start"]
+        # The schema default spans the board family. An omitted end follows this instance's channel count.
+        end = parameters.get("channel_end", total)
+        require(start <= total and end <= total, f"显示通道范围应在 1–{total} 内")
+        require(start <= end, "显示起始通道不能大于结束通道")
+        for n in range(17, total + 1):
             for pin in (f"X{n}", f"NO{n}", f"COM{n}", f"NC{n}"):
                 ports[pin] = {"id": pin, "name": pin}
     variant = any(value != specs[key]["default"] for key, value in counts.items())
@@ -522,7 +537,7 @@ def load_template(identity, view=None, parameters=None, *, internal_color=DEFAUL
     generated = layout_symbol or requested_layout
     required_variant_pins = set()
     if generated:
-        root = ET.fromstring(channel_symbol(layout, counts, sizing, clearances))
+        root = ET.fromstring(channel_symbol(layout, counts, ports, sizing, clearances))
     elif variant:
         layout = layout or read_json(layout_path)
         alternate = layout.get("variant")
@@ -551,7 +566,7 @@ def load_template(identity, view=None, parameters=None, *, internal_color=DEFAUL
         elif "symbol" in layout:
             asset = symbol.read_bytes()
         else:
-            asset = channel_symbol(layout, counts)
+            asset = channel_symbol(layout, counts, ports)
         root = ET.fromstring(asset)
     else:
         root = ET.parse(symbol).getroot()
@@ -696,11 +711,12 @@ def project_data(path):
                     f"{device['reference']} 的 {field} 应为 0、90、180 或 270")
             require(not angle or data["version"] == 2, f"{field} 需要工程版本 2")
         require(not device.get("rotation") or device.get("inline_at") is None, "inline_at 元件的方向由引线决定")
-        if "component_scale" in device:
-            scale = device["component_scale"]
-            require(data["version"] == 2, f"{device['reference']} 的 component_scale 需要工程版本 2")
-            require(type(scale) in (int, float) and 0 < scale <= 3.4028234663852886e38,
-                    f"{device['reference']} 的 component_scale 应为有限正数")
+        for field in ("component_scale", "module_scale"):
+            if field in device:
+                scale = device[field]
+                require(data["version"] == 2, f"{device['reference']} 的 {field} 需要工程版本 2")
+                require(type(scale) in (int, float) and 0 < scale <= 3.4028234663852886e38,
+                        f"{device['reference']} 的 {field} 应为有限正数")
         require(data["version"] == 2 or "module_style" not in device, f"{device['reference']} 的 module_style 需要工程版本 2")
         override = read_module_style(device.get("module_style", {}), f"{device['reference']} 的 module_style")
         require(not override.get("title") or templates[ident].component_anchors() is None,
@@ -775,8 +791,11 @@ def project_data(path):
     groups, placed = load_lead_groups(data.get("lead_groups", []), instances, templates,
                                       members, nets, legacy_endpoints, inline)
     for ident, device in instances.items():
-        require("component_scale" not in device or device.get("inline_at") is not None or ident in placed,
+        mounted = device.get("inline_at") is not None or ident in placed
+        require("component_scale" not in device or mounted,
                 f"{device['reference']} 的 component_scale 仅适用于串联或跨接元件")
+        require("module_scale" not in device or not mounted,
+                f"{device['reference']} 的 module_scale 仅适用于独立绘制的实例")
     if data["colors"]["external"] != data["colors"]["internal"]:
         for ident in placed:
             device = instances[ident]
@@ -790,7 +809,7 @@ def project_data(path):
             continue
         require(data["version"] == 2 and templates[ident].public["id"] == "中盛继电器模块", "segments 仅支持版本 2 的中盛继电器模块")
         require(device.get("inline_at") is None and device.get("layout") is None and ident not in inline and ident not in groups and ident not in placed, "分段模块暂不支持组合元件、引线组或 layout")
-        params = device.get("parameters", {})
+        params = device.get("parameters") or {}
         require("channel_start" not in params and "channel_end" not in params, "segments 不能与通道范围参数同时使用")
         total = max(params.get("inputs", 16), params.get("outputs", 16))
         covered, segment_sheets = set(), set()
@@ -1343,6 +1362,8 @@ class DeviceBlock:
     title_style: dict
     title_box: LabelBox | None
     photo_style: dict
+    reference: str
+    scale_override: float | None
 
     def heading_extra(self):
         return max(0, self.title_box.size()[1] - 19) if self.title_box else self.heading.height_beyond(19)
@@ -1351,11 +1372,16 @@ class DeviceBlock:
         return self.heading_extra() + self.note.height_beyond(7)
 
     def scale(self, factor):
+        if self.scale_override is not None:
+            return self.scale_override
         compact = self.template.adjustable_pins and ("left" in self.group_sides or "right" in self.group_sides)
         nominal = .90 if compact else .95
         base = (max(.55, .75 * factor) if self.template.view == "photo"
                 else max(self.template.public["min_scale"], nominal * factor))
-        return max(base, max((group.minimum_scale() for group in self.group_sides.values()), default=0))
+        return max(base, self.minimum_lead_scale())
+
+    def minimum_lead_scale(self):
+        return max((group.minimum_scale() for group in self.group_sides.values()), default=0)
 
     def margins(self, scale):
         left, top, right, bottom = self.insets
@@ -1443,6 +1469,11 @@ def device_block(device, template, tags, inline, groups, make_part, nets):
             title_height = heading.font * max(1, ascender - descender)
         title_box = styled_box(heading.width(), title_height, title_style)
     photo_style = module_body_style(device["module_style"]) if template.view == "photo" else {}
+    scale_override = device.get("module_scale")
+    if scale_override is not None:
+        # PDF coordinates use single precision.
+        require(min(template.size) * scale_override >= PAGE_SIZE[0] * 2 ** -23,
+                f"{device['reference']} 的 module_scale 太小，模块尺寸低于图纸坐标精度")
     model = model_caption(device, template)
     station = f"站号 {device['station']}" if device.get("station") else ""
     if compact_caption:
@@ -1477,7 +1508,9 @@ def device_block(device, template, tags, inline, groups, make_part, nets):
             reserve[side] = padding
             continue
         if not compact_caption and leads and all(lead.component is None for lead in leads):
-            minimum = .55 if template.view == "photo" else template.public["min_scale"]
+            minimum = scale_override
+            if minimum is None:
+                minimum = .55 if template.view == "photo" else template.public["min_scale"]
             straight = layout_group_side(side, leads, on_side, net_font, net_spacing, make_part, nets)
             if straight.minimum_scale(allow_coincident=True) <= minimum:
                 group_sides[side] = straight
@@ -1502,7 +1535,8 @@ def device_block(device, template, tags, inline, groups, make_part, nets):
               max(reserve[side] for side in SIDES[1:]),
               rails["bottom"][2] + (10 + note.height_beyond(7) if compact_caption else 0) + photo_pad)
     return DeviceBlock(template, heading, note, grouped, tuple(tags), insets, net_font, net_spacing,
-                       compact_caption, rails, component_columns, group_sides, title_style, title_box, photo_style)
+                       compact_caption, rails, component_columns, group_sides, title_style, title_box, photo_style,
+                       device["reference"], scale_override)
 
 
 def pack_shelves(sizes, available_width, available_height):
@@ -1546,6 +1580,10 @@ def align_shelf_columns(positions, blocks, scales, page_width):
 
 
 def layout_devices(blocks, page_width, page_height, sheet):
+    for block in blocks:
+        if (scale := block.scale_override) is not None:
+            require(block.minimum_lead_scale() <= scale,
+                    f"图页 {sheet} 的 {block.reference} 按 module_scale={scale} 绘制时引线净空不足")
     for factor in (1, .9, .8, .7, 0):
         scales = [block.scale(factor) for block in blocks]
         sizes = [block.size(scale) for block, scale in zip(blocks, scales, strict=True)]
@@ -1566,7 +1604,10 @@ def layout_devices(blocks, page_width, page_height, sheet):
                 positions = aligned
             break
     else:
-        raise ValueError(f"图页 {sheet} 的模块及网络标签空间不足，请将部分模块移至其他图页")
+        remedy = ("请调整 module_scale 或将部分模块移至其他图页"
+                  if any(block.scale_override is not None for block in blocks)
+                  else "请将部分模块移至其他图页")
+        raise ValueError(f"图页 {sheet} 的模块及网络标签空间不足，{remedy}")
     used = max(x + w for (x, _), (w, _) in zip(positions, sizes, strict=True))
     offset = (page_width - used) / 2
     return zip(((x + offset, y) for x, y in positions), blocks, scales, strict=True)
@@ -1931,7 +1972,7 @@ def compose(path):
     document = pdf.open()
     try:
         for _ in sheets:
-            document.new_page(width=842, height=595)
+            document.new_page(width=PAGE_SIZE[0], height=PAGE_SIZE[1])
         document.set_metadata({"title": data["title"], "subject": data.get("source", "")})
         require(width(data["title"], 11) < 610 and width(data.get("source", ""), 9) < 778, "工程标题或来源说明过长")
         for sheet, number in sheet_order.items():
@@ -1951,7 +1992,13 @@ def compose(path):
                 segment = next((part for part in segments if part["sheet"] == sheet), None)
                 if segment is not None:
                     device = original.copy()
-                    device["parameters"] = {**device.get("parameters", {}), "channel_start": segment["start"], "channel_end": segment["end"], "show_interfaces": segment is segments[0]}
+                    params = original.get("parameters") or {}
+                    device["parameters"] = {
+                        **params,
+                        "channel_start": segment["start"],
+                        "channel_end": segment["end"],
+                        "show_interfaces": segment is segments[0] and params.get("show_interfaces", True),
+                    }
                     rows.append(device)
                 elif not segments and original["sheet"] == sheet:
                     rows.append(original)
@@ -1978,8 +2025,8 @@ def compose(path):
                 grouped = groups.get(ident, [])
                 block = device_block(device, template, tags, attached, grouped, make_part, nets)
                 if template.adjustable_pins and block.group_sides:
-                    minimum = template.public["min_scale"]
-                    if any(group.minimum_scale() > minimum for group in block.group_sides.values()):
+                    minimum = device.get("module_scale", template.public["min_scale"])
+                    if block.minimum_lead_scale() > minimum:
                         clearances = []
                         for group in block.group_sides.values():
                             for first, second, gap in zip(group.lanes, group.lanes[1:], group.gaps):

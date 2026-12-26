@@ -267,6 +267,8 @@ pub struct Device {
     pub inline_at: Option<String>,
     #[serde(default, deserialize_with = "present")]
     pub component_scale: Option<f32>,
+    #[serde(default, deserialize_with = "present")]
+    pub module_scale: Option<f32>,
     #[serde(rename = "module_style", default, deserialize_with = "present")]
     module_style_spec: Option<Value>,
     #[serde(skip)]
@@ -473,17 +475,22 @@ pub fn load(path: &Path) -> Result<Plan> {
             device.rotation == 0 || device.inline_at.is_none(),
             "inline_at 元件的方向由引线决定"
         );
-        if let Some(scale) = device.component_scale {
-            ensure!(
-                project.version == 2,
-                "{} 的 component_scale 需要工程版本 2",
-                device.reference
-            );
-            ensure!(
-                scale.is_finite() && scale > 0.0,
-                "{} 的 component_scale 应为有限正数",
-                device.reference
-            );
+        for (field, scale) in [
+            ("component_scale", device.component_scale),
+            ("module_scale", device.module_scale),
+        ] {
+            if let Some(scale) = scale {
+                ensure!(
+                    project.version == 2,
+                    "{} 的 {field} 需要工程版本 2",
+                    device.reference
+                );
+                ensure!(
+                    scale.is_finite() && scale > 0.0,
+                    "{} 的 {field} 应为有限正数",
+                    device.reference
+                );
+            }
         }
         ensure!(
             project.version == 2 || device.module_style_spec.is_none(),
@@ -735,11 +742,15 @@ pub fn load(path: &Path) -> Result<Plan> {
         &external_nets,
     )?;
     for (index, (device, _)) in plan.devices.iter().enumerate() {
+        let mounted = device.inline_at.is_some() || plan.grouped_devices.contains(&index);
         ensure!(
-            device.component_scale.is_none()
-                || device.inline_at.is_some()
-                || plan.grouped_devices.contains(&index),
+            device.component_scale.is_none() || mounted,
             "{} 的 component_scale 仅适用于串联或跨接元件",
+            device.reference
+        );
+        ensure!(
+            device.module_scale.is_none() || !mounted,
+            "{} 的 module_scale 仅适用于独立绘制的实例",
             device.reference
         );
     }
@@ -950,6 +961,68 @@ fn load_lead_groups(
 #[cfg(test)]
 mod segment_tests {
     use super::*;
+
+    #[test]
+    fn relay_segments_use_the_same_interface_visibility_as_the_netlist() -> Result<()> {
+        let mut project = json!({
+            "version": 2,
+            "title": "继电器接口显示",
+            "sheets": [
+                {"id": "P01", "title": "第一段"},
+                {"id": "P02", "title": "第二段"}
+            ],
+            "instances": [{
+                "id": "relay", "reference": "RB1", "template": "中盛继电器模块@1", "sheet": "P01",
+                "parameters": {"inputs": 4, "outputs": 4, "show_interfaces": false},
+                "segments": [
+                    {"sheet": "P01", "start": 1, "end": 2},
+                    {"sheet": "P02", "start": 3, "end": 4}
+                ]
+            }],
+            "nets": []
+        });
+        let temporary = tempfile::tempdir()?;
+        let path = temporary.path().join("project.json");
+        let pins = ["DC+", "DC-", "A/H", "B/L", "COM"];
+        for show_interfaces in [false, true] {
+            project["instances"][0]["parameters"]["show_interfaces"] = json!(show_interfaces);
+            fs::write(&path, serde_json::to_vec(&project)?)?;
+            let plan = load(&path)?;
+            for pin in pins {
+                assert_eq!(
+                    plan.endpoint_names.contains_key(&format!("relay.{pin}")),
+                    show_interfaces
+                );
+            }
+            let pages = crate::drawing::compose(&plan)?;
+            let outputs = crate::drawing::write_svg(
+                &pages,
+                &temporary.path().join("output.svg"),
+                &path,
+            )?;
+            assert_eq!(outputs.len(), 2);
+            for (index, output) in outputs.iter().enumerate() {
+                let svg = xmltree::Element::parse(fs::File::open(output)?)?;
+                let desc = svg
+                    .get_child("desc")
+                    .and_then(xmltree::Element::get_text)
+                    .context("图纸缺少描述")?;
+                for pin in pins {
+                    assert_eq!(
+                        desc.lines().any(|line| line == pin),
+                        show_interfaces && index == 0,
+                        "{pin} 页 {}",
+                        index + 1
+                    );
+                }
+            }
+        }
+        project["instances"][0]["parameters"]["show_interfaces"] = json!(false);
+        project["nets"] = json!([{"name": "供电", "external": true, "members": ["relay.DC+"]}]);
+        fs::write(&path, serde_json::to_vec(&project)?)?;
+        assert!(load(&path).is_err());
+        Ok(())
+    }
 
     #[test]
     fn relay_segments_render_and_reject_overlaps_and_gaps() -> Result<()> {

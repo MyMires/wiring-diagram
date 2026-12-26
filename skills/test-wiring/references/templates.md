@@ -6,6 +6,7 @@
 2. 在工具使用的器件库中按型号与版本组织模板。版本目录放置 `part.json`、`README.md` 和至少一种图面定义。模板 `id` 和 `version` 须与目录名一致。型号目录使用中文名称，保留实际型号和接口缩写。可配置的通道数写入 `parameters`，并按实例配置生成图面小字。模板目录和 ID 使用稳定的器件名称，只有实物型号本身带有通道数时才保留该数字。
 3. 在 `ports` 中写稳定的端子 `id` 和 `name`。端子 ID 可使用英文字母、数字、下划线、加减号和斜杠。把已知的空接端子也纳入定义。实物资料只给出整口连接器时，可用 `"kind": "connector"` 保持原有粒度。修改端子时同步核对 `part.json`、图面锚点和可变通道配置。
 4. `name` 和 `model` 分别提供图面默认名称和说明小字。用 `fields` 声明实例可填项。`station` 只有在 `fields` 中声明后才可使用，值为文本。实例级的位号、名称、备注和接线写在工程 JSON 中。
+5. 模板用 `reference_prefix` 声明固定的推荐位号前缀。前缀随模式变化时，在一个字符串参数的 `reference_prefixes` 中为各选项指定前缀。`part` 以 `reference_prefix` 返回当前配置的前缀。工程实例通过 `reference` 填写完整位号。[器件位号表](projects.md#器件位号)
 
 ## 维护器件文档
 
@@ -38,6 +39,7 @@
 - 用 `parameters` 声明可配置字段及 `label` 和 `default`。整数参数用 `min` 和 `max` 限定范围，字符串参数用 `choices` 列出可选值，布尔参数用 `type: "boolean"` 声明。记录参数范围依据及其默认值对图面和有效端子的影响。
 - 有 `symbol.svg` 时，默认配置使用该图符。具备 `channel-layout.json` 的 `sections` 时，也可由分组直接生成图符，端子显示名取 `ports[].name`。
 - 分组用 `pins` 列出端子，可用 `when` 指定必须同时匹配的参数值。布局可通过 `distinct_parameters` 声明取值必须互不相同的参数，并在 `model` 中用参数占位符生成小字。固定和可变端子均由模板定义，连通关系由工程网络定义。
+- 连续编号的分组可用 `parameter` 指向通道数参数，并用 `number_from` 指向首个编号的整数参数。工具逐通道替换 `pins` 中的 `{n}`，并为生成的端子使用同名 ID 和标签。共用的固定端子仍在 `ports` 中声明。
 - 小字必须与通道数保持一致时，在 `part.json` 声明 `model_locked: true`，工程实例的 `note` 须省略或为空。允许实例备注与生成小字同时显示时，可设置 `note_append: true`，将 `note` 追加在生成小字后，再显示站号。布局可用 `model_parts` 按顺序声明通道参数及对应的小字格式，仅显示数量大于 0 的分段，各段用 ` / ` 连接，至少有一段。
 - 非默认配置需要使用备用符号时，可在布局的 `variant` 内用 `when` 指定条件，并声明备用的 `symbol`、`model`、附加 `ports` 和所需布局规则，必要时用 `name` 设置配置对应的默认显示名称。共用端子沿用 `part.json` 中的定义，备用配置取消的端子用 `omit_ports` 显式列出。每个保留或新增的端子都必须有对应的图符锚点。合并模板时，需兼容的旧标识先在工具中设置映射，再按需在 `part.json` 的 `legacy_defaults` 中记录旧标识对应的参数默认值。
 - 仅替换内部位号时，在 `channel-layout.json` 的 `labels` 中声明格式，在对应 SVG `<text>` 上用 `data-parameter-label` 指向参数名。

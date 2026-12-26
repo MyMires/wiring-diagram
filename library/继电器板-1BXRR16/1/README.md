@@ -6,8 +6,10 @@
 
 工程网络用针脚 ID 引用端点，例如 `board.45` 和 `board.46`。查询完整对应关系时运行 `part 继电器板-1BXRR16@1`。
 
+新实例用 `RBX` 加序号，例如 `RBX1`。已有灯板工程沿用原位号 `D1`。
+
 ```json
-{"id":"board","reference":"D1","template":"继电器板-1BXRR16@1","sheet":"P01"}
+{"id":"board","reference":"RBX1","template":"继电器板-1BXRR16@1","sheet":"P01"}
 ```
 
 [针脚定义](part.json) · [符号](symbol.svg)

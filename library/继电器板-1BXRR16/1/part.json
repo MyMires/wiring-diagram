@@ -2,6 +2,7 @@
   "id": "继电器板-1BXRR16",
   "version": 1,
   "name": "继电器板",
+  "reference_prefix": "RBX",
   "model": "1BXRR16",
   "fields": {
     "name": "显示名称",
