@@ -616,12 +616,21 @@ pub fn load(path: &Path) -> Result<Plan> {
         "net_label_style 需要工程版本 2"
     );
     let label_defaults = LabelStyle::read(project.net_label_style, "工程 net_label_style")?;
+    let mut display_names = HashMap::new();
     for net in project.nets {
         ensure!(
             printable(&net.name) && !nets.contains_key(&net.name),
             "网络 {:?} 标识无效或重复",
             net.name
         );
+        // Warn about visually similar names without changing the electrical identity.
+        let normalized = net.name.split_whitespace().collect::<Vec<_>>().join(" ");
+        if let Some(previous) = display_names.insert(normalized, net.name.clone()) {
+            eprintln!(
+                "接线图警告：网名 {previous:?} 和 {:?} 仅空格不同，请核对标识",
+                net.name
+            );
+        }
         ensure!(
             project.version == 2 || net.label_rotation.is_none(),
             "网络 {} 的 label_rotation 需要工程版本 2",
@@ -995,11 +1004,8 @@ mod segment_tests {
                 );
             }
             let pages = crate::drawing::compose(&plan)?;
-            let outputs = crate::drawing::write_svg(
-                &pages,
-                &temporary.path().join("output.svg"),
-                &path,
-            )?;
+            let outputs =
+                crate::drawing::write_svg(&pages, &temporary.path().join("output.svg"), &path)?;
             assert_eq!(outputs.len(), 2);
             for (index, output) in outputs.iter().enumerate() {
                 let svg = xmltree::Element::parse(fs::File::open(output)?)?;

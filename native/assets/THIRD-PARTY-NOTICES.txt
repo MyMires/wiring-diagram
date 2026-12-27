@@ -356,6 +356,11 @@ https://static.crates.io/crates/zune-jpeg/zune-jpeg-0.4.21.crate
 zune-jpeg 0.5.15 | MIT OR Apache-2.0 OR Zlib | #42, #98, #99
 https://static.crates.io/crates/zune-jpeg/zune-jpeg-0.5.15.crate
 
+Noto Sans Regular 2.004 | OFL-1.1 | #100
+Copyright 2015 Google LLC. All Rights Reserved. Noto is a trademark of Google LLC.
+https://github.com/notofonts/noto-fonts
+Unmodified NotoSans-Regular.ttf from Ubuntu fonts-noto-core 20201225-2.
+
 Noto Sans CJK SC Regular | OFL-1.1 | #100
 Copyright 2014-2021 Adobe (http://www.adobe.com/). Noto is a trademark of Google Inc.
 https://github.com/notofonts/noto-cjk/tree/main/Sans

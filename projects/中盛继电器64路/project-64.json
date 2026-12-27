@@ -27,6 +27,7 @@
       "reference": "K1",
       "sheet": "P01",
       "station": "01",
+      "module_scale": 1.5,
       "parameters": {
         "inputs": 0,
         "outputs": 64,

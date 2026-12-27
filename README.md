@@ -4,7 +4,7 @@
 
 ## 从源码运行
 
-在包含 `wiring.py` 和 `library/` 的源码工作区运行。源码版使用 Python 3.11+ 和 `pymupdf-lite`。[PDF 引擎](https://pypi.org/project/pymupdf-lite/2.1/)
+在源码仓库根目录运行，保留 `wiring.py`、`wiring_version.py`、`library/` 和 `native/assets/` 下的字体。源码版使用 Python 3.11+ 和 `pymupdf-lite`。[PDF 引擎](https://pypi.org/project/pymupdf-lite/2.1/)
 
 ```sh
 python -m pip install -r requirements.txt
@@ -41,11 +41,27 @@ CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUSTFLAGS="-C target-feature=+crt-static" \
 
 ## 工具版本
 
-当前源码版本为 `0.8.0`。本版新增电阻采集、公共端接法和起始通道序号配置，支持给独立模块指定固定比例，并为器件库统一提供推荐位号前缀。
+当前源码版本为 `0.8.1`。本版修复单位前缀和网名下标缺失、连续空格合并、1BXRR16 引线压字、实物接点标记重叠及中盛继电器结束通道默认值错误。工程格式仍为 v1 和 v2。
 
 工具版本采用 `主版本.次版本.修订号`。发布时同步更新 `wiring_version.py`、`native/Cargo.toml` 和锁文件。重新构建后，核对源码版和 Windows 版的 `--version`、EXE 文件属性及代表性工程出图。Git 标签 `v<版本号>` 指向已经验证的发布提交。[源码版本](wiring_version.py) · [原生构建配置](native/Cargo.toml)
 
 当前工具读取 v1 和 v2 工程 JSON。模块与网名样式、引线组、组合元件缩放、实例旋转、尺寸及管脚间距等配置使用 `"version": 2`。`型号@版本` 选定器件模板版本。[工程格式](skills/test-wiring/references/projects.md) · [模板格式](skills/test-wiring/references/templates.md)
+
+## 出图与校验提示
+
+- 核对 [电感和电容示例](projects/模块接元件/常用元件等宽接线/wiring.svg) 中的 `10 µH`、`47 µF` 和网名中的数字下标，如 `U₁`、`U₂`。工具使用随仓库提供的 [Noto 字体](native/assets/THIRD-PARTY-NOTICES.txt)。若工程文字缺字，`validate` 和 `render` 会报告字符和 Unicode 码位，停止出图。请按原始资料确认可替代的标记。
+- 网名中的连续空格会保留。仅空格数量不同的网名仍属不同网络，工具会提示复核。避免依靠空格数区分端点。
+- 固定 `module_scale` 低于模板自动缩放下限时保留指定比例，提示复核可读性。实物图按接点间距缩小标记圈，仍放不下时报告相邻端子。优先放大模块或拆页，保持真实锚点位置。
+- 以上警告写到标准错误，正常结果仍以 JSON 写到标准输出。校验失败的退出码为 2。旧图请用原工程重新生成并核对，尤其是微量单位和网名。
+
+在仓库根目录运行以下回归检查。最后一行在 Linux 上使用同一批用例检查原生版，可将 `WIRING_EXE` 设置为其他构建产物路径。
+
+```sh
+cargo test --locked --manifest-path native/Cargo.toml
+cargo build --locked --manifest-path native/Cargo.toml
+python -m unittest discover -s tests
+WIRING_EXE=native/target/debug/wiring python -m unittest discover -s tests
+```
 
 ## 器件库
 
@@ -68,7 +84,7 @@ CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUSTFLAGS="-C target-feature=+crt-static" \
 中盛综合示例由 16 入 16 出继电器板和 8 通道电压采集模块组成。继电器按 1–8 路、9–16 路分两页，使用模板原尺寸，45 个网络跨页沿用原网名。若参考图只给出本工程内的一个端子及外部网名，在该网络设置 `"external": true`，并保留本工程已知的端子。[工程](projects/zhongsheng-voltage/project.json) · [第 1 页](projects/zhongsheng-voltage/wiring-p01.svg) · [第 2 页](projects/zhongsheng-voltage/wiring-p02.svg) · [两页 PDF](projects/zhongsheng-voltage/wiring.pdf) · [历史单页 SVG](projects/zhongsheng-voltage/wiring.svg)
 
 - 中盛继电器的输入、输出通道数和图面小字共用一组参数。零通道对应的端子和字样会省略。[六种配置工程](projects/zhongsheng-voltage/project-relay-variants.json) · [纯输入与纯输出](projects/zhongsheng-voltage/wiring-relay-variants-p01.svg) · [混合配置](projects/zhongsheng-voltage/wiring-relay-variants-p02.svg)
-- 中盛继电器支持最多 64 路输入和输出，并通过 `segments` 将同一模块按指定范围拆到不同图页；`has_nc` 可控制常闭触点。[64 路示例](projects/中盛继电器64路/project-64.json) · [第一页](projects/中盛继电器64路/wiring-64-p01.svg) · [配置说明](library/中盛继电器模块/1/README.md)
+- 中盛继电器支持最多 64 路输入和输出，并通过 `segments` 将同一模块按指定范围拆到不同图页；`has_nc` 可控制常闭触点。四页示例将 `module_scale` 设为 1.5，以便查看端子编号。[64 路示例](projects/中盛继电器64路/project-64.json) · [第一页](projects/中盛继电器64路/wiring-64-p01.svg) · [配置说明](library/中盛继电器模块/1/README.md)
 - 通用 USB HUB 支持 1～16 个下行接口，可选择有源或无源。示例使用位号 `HUB1`。[模板说明](library/USB-HUB/1/README.md) · [示例图](projects/USB集线器示例/wiring.svg)
 - 中盛参数化工程展示站号和通道数设置。[工程](projects/zhongsheng-voltage/project-channels.json) · [接线图](projects/zhongsheng-voltage/wiring-channels.svg) · [继电器用法](library/中盛继电器模块/1/README.md) · [采集模块用法](library/中盛电压采集模块/1/README.md)
 - 中盛继电器串联示例将 100 Ω 和 1 kΩ 电阻画在模块两侧的端子引线上。[工程](projects/zhongsheng-voltage/project-inline.json) · [接线图](projects/zhongsheng-voltage/wiring-inline.svg)

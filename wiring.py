@@ -4,6 +4,7 @@ import argparse
 from copy import deepcopy
 from dataclasses import dataclass, replace
 from functools import cache
+import itertools
 import json
 import math
 from pathlib import Path
@@ -20,6 +21,7 @@ from wiring_version import __version__
 
 LIBRARY = Path(__file__).resolve().parent / "library"
 LABEL_FONT_PATH = LIBRARY.parent / "native" / "assets" / "NotoSansCJKsc-Regular.otf"
+EXTRA_FONT_PATH = LABEL_FONT_PATH.with_name("NotoSans-Regular.ttf")
 LABEL_LINE_HEIGHT = 1.448
 # Keep projects saved with the original template IDs loadable.
 LEGACY_TEMPLATE_IDS = {
@@ -106,6 +108,10 @@ class Template:
     view: str
     adjustable_pins: bool = False
     rotation: int = 0
+
+    @property
+    def minimum_scale(self):
+        return .55 if self.view == "photo" else self.public["min_scale"]
 
     def component_anchors(self):
         if self.view != "symbol" or len(self.anchors) != 2:
@@ -482,10 +488,12 @@ def load_template(identity, view=None, parameters=None, *, internal_color=DEFAUL
         total = max(counts["inputs"], counts["outputs"])
         require(total > 0, "至少配置一个输入或输出通道")
         start = counts["channel_start"]
-        # The schema default spans the board family. An omitted end follows this instance's channel count.
+        # The static default describes the stock board. Other sizes follow the actual channel count.
         end = parameters.get("channel_end", total)
         require(start <= total and end <= total, f"显示通道范围应在 1–{total} 内")
         require(start <= end, "显示起始通道不能大于结束通道")
+        counts["channel_end"] = end
+        specs["channel_end"]["default"] = total
         for n in range(17, total + 1):
             for pin in (f"X{n}", f"NO{n}", f"COM{n}", f"NC{n}"):
                 ports[pin] = {"id": pin, "name": pin}
@@ -602,19 +610,48 @@ def load_template(identity, view=None, parameters=None, *, internal_color=DEFAUL
                     (width, height), anchors, view, adjustable)
 
 
+@cache
+def text_font(name):
+    return pdf.Font(fontfile=str(EXTRA_FONT_PATH)) if name == "NotoExtra" else pdf.Font(name)
+
+
+@cache
+def font_buffer(name):
+    return text_font(name).buffer
+
+
+@cache
+def font_for(char, mono):
+    if char.isascii() and char.isprintable():
+        return "cour" if mono else "helv"
+    # Prefer Noto for units and subscripts. The fallback uses a Unicode font buffer.
+    code = ord(char)
+    if char.isprintable():
+        if text_font("NotoExtra").has_glyph(code, fallback=False):
+            return "NotoExtra"
+        if code <= 0xffff and text_font("china-s").has_glyph(code, fallback=False):
+            return "china-s"
+    raise ValueError(f"图面字体不支持字符 {char!r} (U+{code:04X})")
+
+
 def runs(value, mono):
-    for run in re.findall(r"[\x00-\x7F]+|[^\x00-\x7F]+", value):
-        name = "china-s" if not run.isascii() else ("cour" if mono else "helv")
-        yield run, name
+    for name, chars in itertools.groupby(value, key=lambda c: font_for(c, mono)):
+        yield "".join(chars), name
+
+
+def run_width(run, name, size):
+    if name in ("NotoExtra", "china-s"):
+        return text_font(name).text_length(run, fontsize=size)
+    return pdf.get_text_length(run, fontname=name, fontsize=size)
 
 
 def width(value, size, mono=False):
-    return sum(pdf.get_text_length(run, fontname=name, fontsize=size) for run, name in runs(value, mono))
+    return sum(run_width(run, name, size) for run, name in runs(value, mono))
 
 
 @cache
 def font_vertical_metrics(name):
-    font = pdf.Font(name)
+    font = text_font(name)
     return font.ascender, font.descender
 
 
@@ -631,8 +668,13 @@ def text(page, x, y, value, size, *, color=INK, mono=False, right=False, center_
     if right:
         x -= width(value, size, mono)
     for run, name in spans:
-        page.insert_text((x, y), run, fontname=name, fontsize=size, color=color, morph=morph)
-        x += pdf.get_text_length(run, fontname=name, fontsize=size)
+        # The predefined PDF CJK encoding drops some mapped symbols (e.g. ∅).
+        # Use the same Unicode font data for output as for coverage and advance checks.
+        resource = {"china-s": "WiringCJK", "NotoExtra": "NotoExtra"}.get(name)
+        if resource:
+            page.insert_font(fontname=resource, fontbuffer=font_buffer(name))
+        page.insert_text((x, y), run, fontname=resource or name, fontsize=size, color=color, morph=morph)
+        x += run_width(run, name, size)
 
 
 def read_label_style(style, context):
@@ -752,7 +794,12 @@ def project_data(path):
     require(data["version"] == 2 or "net_label_style" not in data, "net_label_style 需要工程版本 2")
     label_defaults = read_label_style(data.get("net_label_style", {}), "工程 net_label_style")
     members = {}
+    display_names = {}
     for name, net in nets.items():
+        # Preserve the original spelling in the netlist and on the page.
+        previous = display_names.setdefault(" ".join(name.split()), name)
+        if previous != name:
+            print(f"接线图警告：网名 {previous!r} 和 {name!r} 仅空格不同，请核对标识", file=sys.stderr)
         require(data["version"] == 2 or "label_rotation" not in net, f"网络 {name} 的 label_rotation 需要工程版本 2")
         require(net.setdefault("label_rotation", net_label_rotation) in ("horizontal", "follow"),
                 f"网络 {name} 的 label_rotation 应为 horizontal 或 follow")
@@ -1017,8 +1064,8 @@ def label_font():
 
 def label_width(value, size):
     font = label_font()
-    return sum(font.glyph_advance(ord(char)) if font.has_glyph(ord(char), fallback=False) else 1
-               for char in value) * size
+    return sum(font.glyph_advance(ord(char)) if font.has_glyph(ord(char), fallback=False)
+               else width(char, 1, True) for char in value) * size
 
 
 def styled_box(w, h, style):
@@ -1057,7 +1104,7 @@ def draw_label_box(page, end, outward, rotated, name, font, style, color, label)
     x, y = end[0] + outward[0] * w / 2, end[1] + outward[1] * h / 2
     paint_label_box(page, x, y, rotated, style, color, label)
     nominal = width(name, font, True)
-    # Keep PDF text in its built-in fonts and fit it to the shared label advance.
+    # Keep PDF text in its selected fonts and fit it to the shared label advance.
     transform = pdf.Matrix(label_width(name, font) / nominal if nominal else 1, 1)
     if rotated:
         transform = transform * pdf.Matrix(-90)
@@ -1376,8 +1423,7 @@ class DeviceBlock:
             return self.scale_override
         compact = self.template.adjustable_pins and ("left" in self.group_sides or "right" in self.group_sides)
         nominal = .90 if compact else .95
-        base = (max(.55, .75 * factor) if self.template.view == "photo"
-                else max(self.template.public["min_scale"], nominal * factor))
+        base = max(self.template.minimum_scale, (.75 if self.template.view == "photo" else nominal) * factor)
         return max(base, self.minimum_lead_scale())
 
     def minimum_lead_scale(self):
@@ -1510,7 +1556,7 @@ def device_block(device, template, tags, inline, groups, make_part, nets):
         if not compact_caption and leads and all(lead.component is None for lead in leads):
             minimum = scale_override
             if minimum is None:
-                minimum = .55 if template.view == "photo" else template.public["min_scale"]
+                minimum = template.minimum_scale
             straight = layout_group_side(side, leads, on_side, net_font, net_spacing, make_part, nets)
             if straight.minimum_scale(allow_coincident=True) <= minimum:
                 group_sides[side] = straight
@@ -1582,6 +1628,9 @@ def align_shelf_columns(positions, blocks, scales, page_width):
 def layout_devices(blocks, page_width, page_height, sheet):
     for block in blocks:
         if (scale := block.scale_override) is not None:
+            if scale < block.template.minimum_scale:
+                print(f"接线图警告：图页 {sheet} 的 {block.reference} 使用 module_scale={scale}，"
+                      f"低于自动缩放下限 {block.template.minimum_scale}，请核对端子和文字可读性", file=sys.stderr)
             require(block.minimum_lead_scale() <= scale,
                     f"图页 {sheet} 的 {block.reference} 按 module_scale={scale} 绘制时引线净空不足")
     for factor in (1, .9, .8, .7, 0):
@@ -1931,6 +1980,11 @@ def draw_photo(page, frame, photo, path, endpoint_names, color):
 
 def draw_photo_marks(page, box, marks, *, color, compact=False):
     font, height, radius, inset, padding = (8, 12, 3, 16, 4) if compact else (10, 17, 5, 31, 6)
+    stroke = 1.15 if compact else 1.6
+    # Leave a visible gap between the outer edges of adjacent marker rings.
+    for (first, x, y), (second, u, v) in itertools.combinations(marks, 2):
+        radius = min(radius, (math.hypot(x - u, y - v) - stroke - .5) / 2)
+        require(radius >= 1.5, f"照片接点 {first}、{second} 太近，请放大照片或核对锚点")
     columns = {1: [], -1: []}
     for name, x, y in marks:
         tag_w = width(name, font, True) + 2 * padding
@@ -1948,7 +2002,7 @@ def draw_photo_marks(page, box, marks, *, color, compact=False):
             tag = pdf.Rect(tx, ty, tx + tag_w, ty + height)
             require(box.contains(tag) and not any(tag.intersects(other) for other in label_boxes), f"照片标签空间不足 {name}")
             label_boxes.append(tag)
-            page.draw_circle((x, y), radius, color=color, width=1.15 if compact else 1.6)
+            page.draw_circle((x, y), radius, color=color, width=stroke)
             page.draw_line((x + radius * direction, y), (tx if direction == 1 else tx + tag_w, ty + height // 2), color=color, width=.75 if compact else 1)
             page.draw_rect(tag, color=color, fill=WHITE, width=.65)
             text(page, tx + padding, ty + (height - 3 if compact else 12), name, font, color=color, mono=True)
@@ -2148,6 +2202,7 @@ def main():
                         outputs = svg_outputs(document, args.output)
                         result["svg"] = [str(p) for p in outputs]
                     else:
+                        document.subset_fonts()
                         outputs = {args.output: document.tobytes(garbage=3, deflate=True)}
                         result["pdf"] = str(args.output)
                     write_outputs(outputs, args.project)

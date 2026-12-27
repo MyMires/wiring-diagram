@@ -22,6 +22,7 @@ mod grouped;
 use grouped::{GroupSide, inline_part, lead_orientation};
 
 const FONT_BYTES: &[u8] = include_bytes!("../assets/NotoSansCJKsc-Regular.otf");
+const EXTRA_FONT_BYTES: &[u8] = include_bytes!("../assets/NotoSans-Regular.ttf");
 const FONT_NAME: &str = "Noto Sans CJK SC";
 const LABEL_LINE_HEIGHT: f32 = 1.448;
 const PAGE: (f32, f32) = (842.0, 595.0);
@@ -78,17 +79,32 @@ fn font() -> &'static ttf_parser::Face<'static> {
     FONT.get_or_init(|| ttf_parser::Face::parse(FONT_BYTES, 0).expect("embedded Noto Sans font"))
 }
 
+// Mirror usvg's fallback order when measuring labels and checking glyph coverage.
+fn glyph(c: char) -> Option<(&'static ttf_parser::Face<'static>, ttf_parser::GlyphId)> {
+    static EXTRA: OnceLock<ttf_parser::Face<'static>> = OnceLock::new();
+    if let Some(id) = font().glyph_index(c) {
+        return Some((font(), id));
+    }
+    let extra = EXTRA.get_or_init(|| {
+        let face = ttf_parser::Face::parse(EXTRA_FONT_BYTES, 0).expect("embedded Noto Sans font");
+        // Both fonts use the same units for advances and vertical bounds.
+        assert_eq!(face.units_per_em(), font().units_per_em());
+        face
+    });
+    extra.glyph_index(c).map(|id| (extra, id))
+}
+
 fn width(text: &str, size: f32) -> f32 {
-    let face = font();
+    let units = font().units_per_em();
     let advance: u32 = text
         .chars()
         .map(|c| {
-            face.glyph_index(c)
-                .and_then(|glyph| face.glyph_hor_advance(glyph))
-                .unwrap_or(face.units_per_em()) as u32
+            glyph(c)
+                .and_then(|(face, id)| face.glyph_hor_advance(id))
+                .unwrap_or(units) as u32
         })
         .sum();
-    advance as f32 / face.units_per_em() as f32 * size
+    advance as f32 / f32::from(units) * size
 }
 
 fn text_vertical_metrics(text: &str) -> (i16, i16) {
@@ -97,8 +113,8 @@ fn text_vertical_metrics(text: &str) -> (i16, i16) {
         .chars()
         .filter(|c| !c.is_whitespace())
         .filter_map(|c| {
-            face.glyph_index(c)
-                .and_then(|id| face.glyph_bounding_box(id))
+            let (face, id) = glyph(c)?;
+            face.glyph_bounding_box(id)
         })
         .fold(None, |extents, bounds| {
             let (low, high) = extents.unwrap_or((bounds.y_min, bounds.y_max));
@@ -131,7 +147,7 @@ impl Canvas {
             Align::End => "end",
         };
         let value = escaped(value);
-        write!(self.0, r#"<text x="{x}" y="{y}" font-family="{FONT_NAME}" font-size="{size}" fill="{color}" text-anchor="{anchor}">{value}</text>"#).unwrap();
+        write!(self.0, r#"<text xml:space="preserve" x="{x}" y="{y}" font-family="{FONT_NAME}" font-size="{size}" fill="{color}" text-anchor="{anchor}">{value}</text>"#).unwrap();
     }
 
     fn line(&mut self, (x1, y1): Point, (x2, y2): Point, color: &str, width: f32) {
@@ -664,6 +680,16 @@ struct Block<'a> {
     photo_style: Option<&'a crate::project::ModuleStyle>,
 }
 
+fn minimum_scale(template: &Template) -> Result<f32> {
+    if matches!(template.asset, Asset::Photograph(_)) {
+        Ok(0.55)
+    } else {
+        Ok(template.public["min_scale"]
+            .as_f64()
+            .context("模板缺少 min_scale")? as f32)
+    }
+}
+
 impl<'a> Block<'a> {
     fn new(device: &'a Device, template: &'a Template, plan: &'a Plan) -> Result<Self> {
         if let Some(scale) = device.module_scale {
@@ -783,15 +809,7 @@ impl<'a> Block<'a> {
                 && !group.is_empty()
                 && group.iter().all(|lead| lead.component.is_none())
             {
-                let minimum = if let Some(scale) = device.module_scale {
-                    scale
-                } else if matches!(template.asset, Asset::Photograph(_)) {
-                    0.55
-                } else {
-                    template.public["min_scale"]
-                        .as_f64()
-                        .context("模板缺少 min_scale")? as f32
-                };
+                let minimum = device.module_scale.unwrap_or(minimum_scale(template)?);
                 let straight = GroupSide::new(side, group, on_side, plan, font_size, spacing)?;
                 if straight
                     .minimum_scale()
@@ -958,12 +976,10 @@ impl<'a> Block<'a> {
         if let Some(scale) = self.device.module_scale {
             return Ok(scale);
         }
+        let min = minimum_scale(self.template)?;
         let scale = if matches!(self.template.asset, Asset::Photograph(_)) {
-            (0.75 * factor).max(0.55)
+            (0.75 * factor).max(min)
         } else {
-            let min = self.template.public["min_scale"]
-                .as_f64()
-                .context("模板缺少 min_scale")? as f32;
             let nominal = if self.template.adjustable_pins
                 && self.group_sides[..2].iter().any(Option::is_some)
             {
@@ -980,7 +996,10 @@ impl<'a> Block<'a> {
         self.group_sides
             .iter()
             .flatten()
-            .try_fold(0.0_f32, |scale, group| Ok(scale.max(group.minimum_scale()?)))
+            .try_fold(
+                0.0_f32,
+                |scale, group| Ok(scale.max(group.minimum_scale()?)),
+            )
     }
 }
 
@@ -999,12 +1018,7 @@ fn reflow_template(device: &Device, template: &Template, plan: &Plan) -> Result<
         return Ok(None);
     }
     let block = Block::new(device, template, plan)?;
-    let minimum = match device.module_scale {
-        Some(scale) => scale,
-        None => template.public["min_scale"]
-            .as_f64()
-            .context("模板缺少 min_scale")? as f32,
-    };
+    let minimum = device.module_scale.unwrap_or(minimum_scale(template)?);
     if block.minimum_lead_scale()? <= minimum {
         return Ok(None);
     }
@@ -1150,6 +1164,13 @@ fn layout(
 ) -> Result<Vec<(Point, f32)>> {
     for block in blocks {
         if let Some(scale) = block.device.module_scale {
+            let minimum = minimum_scale(block.template)?;
+            if scale < minimum {
+                eprintln!(
+                    "接线图警告：图页 {sheet} 的 {} 使用 module_scale={scale}，低于自动缩放下限 {minimum}，请核对端子和文字可读性",
+                    block.device.reference
+                );
+            }
             ensure!(
                 block.minimum_lead_scale()? <= scale,
                 "图页 {sheet} 的 {} 按 module_scale={scale} 绘制时引线净空不足",
@@ -1192,7 +1213,10 @@ fn layout(
             .zip(scales)
             .collect());
     }
-    let remedy = if blocks.iter().any(|block| block.device.module_scale.is_some()) {
+    let remedy = if blocks
+        .iter()
+        .any(|block| block.device.module_scale.is_some())
+    {
         "请调整 module_scale 或将部分模块移至其他图页"
     } else {
         "请将部分模块移至其他图页"
@@ -1514,11 +1538,22 @@ fn draw_marks(
     color: &str,
     compact: bool,
 ) -> Result<()> {
-    let (size, height, radius, inset, padding, half) = if compact {
-        (8.0, 12.0, 3.0, 16.0, 4.0, 6.0)
+    let (size, height, mut radius, inset, padding, half) = if compact {
+        (8.0, 12.0, 3.0_f32, 16.0, 4.0, 6.0)
     } else {
         (10.0, 17.0, 5.0, 31.0, 6.0, 8.0)
     };
+    let stroke = if compact { 1.15 } else { 1.6 };
+    // Account for stroke thickness and keep a half-point gap between marker rings.
+    for (index, &(first, (x, y))) in marks.iter().enumerate() {
+        for &(second, (u, v)) in &marks[..index] {
+            radius = radius.min(((x - u).hypot(y - v) - stroke - 0.5) / 2.0);
+            ensure!(
+                radius >= 1.5,
+                "照片接点 {first}、{second} 太近，请放大照片或核对锚点"
+            );
+        }
+    }
     let mut boxes = Vec::new();
     for direction in [1.0, -1.0] {
         let mut entries: Vec<_> = marks
@@ -1558,7 +1593,7 @@ fn draw_marks(
                 "照片标签空间不足 {name}"
             );
             boxes.push(tag);
-            page.circle((x, y), radius, color, if compact { 1.15 } else { 1.6 });
+            page.circle((x, y), radius, color, stroke);
             page.line(
                 (x + radius * direction, y),
                 (if direction > 0.0 { tx } else { tx + w }, ty + half),
@@ -1633,6 +1668,7 @@ pub struct Page {
     title: String,
     project_title: String,
     source: String,
+    description: String,
     svg: String,
 }
 
@@ -1681,11 +1717,23 @@ pub fn compose(plan: &Plan) -> Result<Vec<Page>> {
             draw_device(&mut page, (32.0 + x, 108.0 + y), block, scale, plan)?;
         }
         if let Some(photo) = &sheet.photo { draw_sheet_photo(&mut page, photo, plan)?; }
+        let svg = format!(r#"<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="{}" height="{}" viewBox="0 0 {} {}">{}</svg>"#, PAGE.0, PAGE.1, PAGE.0, PAGE.1, page.0);
+        // Validate the actual text, including symbol labels, before either exporter runs.
+        let mut labels = Vec::new();
+        collect_text(&xmltree::Element::parse(svg.as_bytes())?, &mut labels);
+        for label in &labels {
+            if let Some(c) = label.chars().find(|&c| {
+                c != ' ' && (c.is_control() || glyph(c).and_then(|(face, id)| face.glyph_bounding_box(id)).is_none())
+            }) {
+                bail!("图页 {} 的图面字体不支持字符 {c:?} (U+{:04X})，文字 {label:?}", sheet.id, c as u32);
+            }
+        }
         Ok(Page {
             title: format!("{} · 第 {} 页", plan.title, number + 1),
             project_title: plan.title.clone(),
             source: plan.source.clone(),
-            svg: format!(r#"<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="{}" height="{}" viewBox="0 0 {} {}">{}</svg>"#, PAGE.0, PAGE.1, PAGE.0, PAGE.1, page.0),
+            description: labels.join("\n"),
+            svg,
         })
     }).collect()
 }
@@ -1695,6 +1743,7 @@ fn tree(page: &Page) -> Result<usvg::Tree> {
     let fontdb = FONTS.get_or_init(|| {
         let mut database = usvg::fontdb::Database::new();
         database.load_font_data(FONT_BYTES.to_vec());
+        database.load_font_data(EXTRA_FONT_BYTES.to_vec());
         database.set_sans_serif_family(FONT_NAME);
         database.set_monospace_family(FONT_NAME);
         std::sync::Arc::new(database)
@@ -1768,8 +1817,6 @@ pub fn write_svg(pages: &[Page], output: &Path, input: &Path) -> Result<Vec<Path
     }
     let mut staged = Vec::new();
     for (page, path) in pages.iter().zip(&paths) {
-        let mut text = Vec::new();
-        collect_text(&xmltree::Element::parse(page.svg.as_bytes())?, &mut text);
         let mut svg = tree(page)?.to_string(&usvg::WriteOptions::default());
         let start = svg.find('>').context("生成 SVG 缺少根元素")? + 1;
         svg.insert_str(
@@ -1777,7 +1824,7 @@ pub fn write_svg(pages: &[Page], output: &Path, input: &Path) -> Result<Vec<Path
             &format!(
                 "<title>{}</title><desc>{}</desc>",
                 escaped(&page.title),
-                escaped(&text.join("\n"))
+                escaped(&page.description)
             ),
         );
         staged.push(stage(path, svg.as_bytes())?);
@@ -1950,6 +1997,7 @@ mod tests {
                 title: String::new(),
                 project_title: String::new(),
                 source: String::new(),
+                description: String::new(),
                 svg: String::new(),
             })
             .collect();

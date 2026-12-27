@@ -6,7 +6,7 @@
 
 `inputs` 和 `outputs` 均支持 0–64，默认各 16，至少有一项大于 0。`has_nc` 默认为 `true`，设为 `false` 时输出仅包含 COM 和 NO。减少通道数会移除超出配置的编号端子。`inputs: 0` 时省去全部 `Xn` 和输入公共端 `COM`。`outputs: 0` 时省去全部输出触点。
 
-`channel_start` 和 `channel_end` 可指定单个符号显示的通道范围，端子保留原通道号。省略起点时从 1 开始，省略终点时以输入数和输出数中的较大值为准。显式填写的范围须在实际通道内。需要显示全部通道的分页工程使用 `segments`。
+`channel_start` 和 `channel_end` 可指定单个符号显示的通道范围，端子保留原通道号。省略起点时从 1 开始，省略终点时以输入数和输出数中的较大值为准。`part` 返回的 `parameters.channel_end.default` 同步反映这一规则。默认 16 入 16 出时为 16，8 入 8 出时为 8，64 是板型上限。改变通道数时建议省略终点或按新参数重新查询。显式填写的范围须在实际通道内。需要显示全部通道的分页工程使用 `segments`。
 
 `show_interfaces` 默认为 `true`，供电、通信和输入公共端随符号显示。设为 `false` 时，查件和出图同时隐藏这些端子，网表仅接受当前配置可用的端子。`station` 用文本填写以保留前导零。新工程使用 `DC+` 和 `DC-`，旧工程的 `V+` 和 `V-` 仍可解析。旧模板 ID `中盛16入16出继电器模块` 和 `zhongsheng-relay-16in16out` 也可解析。
 
@@ -36,6 +36,6 @@ python wiring.py part 中盛继电器模块@1 --parameters '{"inputs":8,"outputs
 
 ## 分页显示
 
-在一个实例设置 `segments`，每项指定 `sheet`、`start`、`end`，首项的图页需与实例 `sheet` 一致。各范围须互不重叠并覆盖全部通道。启用 `show_interfaces` 时，供电、通信和输入公共端只显示在首个分段。各页共用同一个实例 ID，网表仍使用 `relay.NO64` 等端点。分段实例可配置 `module_scale`。组合元件、引线组和 `layout` 适用于未分段的实例。[模块缩放](../../../skills/test-wiring/references/projects.md#模块缩放)
+在一个实例设置 `segments`，每项指定 `sheet`、`start`、`end`，首项的图页需与实例 `sheet` 一致。各范围须互不重叠并覆盖全部通道。启用 `show_interfaces` 时，供电、通信和输入公共端只显示在首个分段。各页共用同一个实例 ID，网表仍使用 `relay.NO64` 等端点。分段实例可配置 `module_scale`。下方 64 路示例每页显示 16 路，四页均使用 1.5 倍比例。组合元件、引线组和 `layout` 适用于未分段的实例。[模块缩放](../../../skills/test-wiring/references/projects.md#模块缩放)
 
 [64 路工程](../../../projects/中盛继电器64路/project-64.json) · [第 1 页](../../../projects/中盛继电器64路/wiring-64-p01.svg) · [第 2 页](../../../projects/中盛继电器64路/wiring-64-p02.svg) · [第 3 页](../../../projects/中盛继电器64路/wiring-64-p03.svg) · [第 4 页](../../../projects/中盛继电器64路/wiring-64-p04.svg)

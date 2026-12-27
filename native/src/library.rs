@@ -486,6 +486,7 @@ pub fn load_with_layout(
     let mut variant = false;
     let mut reference_prefix = None;
     let specs = public["parameters"].as_object();
+    let has_parameters = specs.is_some();
     if let Some(parameters) = parameters.filter(|value| !value.is_null()) {
         let parameters = parameters.as_object().context("模板参数应为 JSON 对象")?;
         ensure!(
@@ -540,7 +541,7 @@ pub fn load_with_layout(
         let total = count(&counts, "inputs")?.max(count(&counts, "outputs")?);
         ensure!(total > 0, "至少配置一个输入或输出通道");
         let start = count(&counts, "channel_start")?;
-        // An omitted end follows the instance's channel count instead of the schema's family maximum.
+        // The stock board has 16 channels. Resolve both the layout and query default for this board.
         let end = parameters
             .and_then(|params| params.get("channel_end"))
             .and_then(Value::as_i64)
@@ -550,6 +551,8 @@ pub fn load_with_layout(
             "显示通道范围应在 1–{total} 内"
         );
         ensure!(start <= end, "显示起始通道不能大于结束通道");
+        counts.insert("channel_end".into(), json!(end));
+        public["parameters"]["channel_end"]["default"] = json!(total);
         for n in 17..=total {
             for prefix in ["X", "NO", "COM", "NC"] {
                 let pin = format!("{prefix}{n}");
@@ -561,7 +564,7 @@ pub fn load_with_layout(
     let symbol = folder.join("symbol.svg");
     let layout_path = folder.join("channel-layout.json");
     let photo = folder.join("photo.json");
-    let layout = if specs.is_some() && LIBRARY.get_file(&layout_path).is_some() {
+    let layout = if has_parameters && LIBRARY.get_file(&layout_path).is_some() {
         Some(read(&layout_path)?)
     } else {
         None
